@@ -1,0 +1,8 @@
+/target/
+/logs/
+/cache/
+/config/
+.vscode/
+*.db
+*.jsonl
+*.pdb

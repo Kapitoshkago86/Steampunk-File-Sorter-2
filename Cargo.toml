@@ -1,0 +1,54 @@
+[package]
+name = "steampunk_file_sorter_2"
+version = "2.1.0"
+edition = "2024"
+authors = ["Яковлев Антон"]
+description = "Steampunk File Sorter 2 — high-performance steampunk file & media archive organizer in Rust"
+license = "MIT"
+
+[dependencies]
+eframe = "0.31"
+egui_extras = { version = "0.31", features = ["image"] }
+image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "gif", "bmp", "webp"] }
+thiserror = "2"
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+jwalk = "0.8"
+rayon = "1.10"
+xxhash-rust = { version = "0.8", features = ["xxh64"] }
+blake3 = "1.5"
+sha2 = "0.10"
+md-5 = "0.10"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+notify = "7"
+rusqlite = { version = "0.32", features = ["bundled"] }
+infer = "0.16"
+kamadak-exif = "0.5"
+lofty = "0.22"
+trash = "5"
+sysinfo = "0.33"
+rfd = "0.15"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+mimalloc = "0.1"
+rodio = { version = "0.20", default-features = false, features = ["wav"] }
+globset = "0.4"
+resvg = "0.45"
+qrcode = { version = "0.14", default-features = false }
+tiny_http = "0.12"
+local-ip-address = "0.6"
+ffmpeg-sidecar = "2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+strip = true
