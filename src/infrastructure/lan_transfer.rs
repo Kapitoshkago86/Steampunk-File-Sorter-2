@@ -276,11 +276,30 @@ pub fn list_lan_ipv4_candidates() -> Vec<LanInterfaceOption> {
                 "loopback",
                 "isatap",
                 "teredo",
+                "tap",
+                "tun",
+                "vpn",
+                "openvpn",
+                "clash",
+                "sing-box",
+                "amnezia",
+                "outline",
+                "nord",
+                "proton",
+                "v2ray",
+                "nekoray",
+                "virtual",
+                "npcap",
+                "bridge",
+                "bluetooth",
+                "ndis",
             ]
             .iter()
             .any(|kw| lower.contains(kw));
             let oct = v4.octets();
-            let prio = if is_virtual {
+            let is_virtual_subnet = (oct[0] == 192 && oct[1] == 168 && (oct[2] == 56 || oct[2] == 137))
+                || (oct[0] == 100 && (64..=127).contains(&oct[1]));
+            let prio = if is_virtual || is_virtual_subnet {
                 4
             } else if oct[0] == 192 && oct[1] == 168 {
                 0

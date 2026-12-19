@@ -264,7 +264,7 @@ pub fn steam_button_with_icon(
             body_rect,
             corner,
             Stroke::new(1.2_f32, tinted_border),
-            egui::StrokeKind::Middle,
+            egui::StrokeKind::Inside,
         );
         let tc = Color32::from_rgb(0x88, 0x72, 0x5a);
         draw_button_content(painter, body_rect, h, icon, label, tc, false);
@@ -340,7 +340,7 @@ pub fn steam_button_with_icon(
         body_rect,
         corner,
         Stroke::new(1.5_f32, border),
-        egui::StrokeKind::Middle,
+        egui::StrokeKind::Inside,
     );
 
     // Side knurling ticks (w >= 90)

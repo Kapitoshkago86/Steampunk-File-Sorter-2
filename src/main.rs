@@ -45,9 +45,10 @@ fn main() -> Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Steampunk File Sorter 2 · «Механический Сортировщик Файлов 2»")
         .with_decorations(false)
+        .with_resizable(true)
         .with_maximized(true)
         .with_inner_size([win_state.width, win_state.height])
-        .with_min_inner_size([1080.0, 720.0]);
+        .with_min_inner_size([1040.0, 680.0]);
 
     if let Some(icon) = load_window_icon() {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));

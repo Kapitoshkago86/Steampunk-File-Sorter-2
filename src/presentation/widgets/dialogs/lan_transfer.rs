@@ -93,7 +93,7 @@ impl LanTransferUiState {
             match ev {
                 LanEvent::ServerStarted { url, .. } => {
                     self.status_line = format!("Приём активен: {url}");
-                    self.push_log(format!("✓ Запущен приём с телефона: {url}"));
+                    self.push_log(format!("Запущен приём с телефона: {url}"));
                 }
                 LanEvent::IncomingStarted {
                     source,
@@ -134,9 +134,9 @@ impl LanTransferUiState {
                         .file_name()
                         .and_then(|n| n.to_str())
                         .unwrap_or("файл");
-                    self.status_line = format!("✓ Принят: {name} ({tag})");
+                    self.status_line = format!("Принят: {name} ({tag})");
                     self.push_log(format!(
-                        "✓ [{source}] {name} ({}, {tag})",
+                        "[{source}] {name} ({}, {tag})",
                         format_bytes(size)
                     ));
                 }
@@ -159,7 +159,7 @@ impl LanTransferUiState {
                 } => {
                     self.sending_busy = false;
                     self.status_line = format!(
-                        "✓ Отправлено на {peer_name}: {files_sent} файлов ({}), ошибок: {errors}",
+                        "Отправлено на {peer_name}: {files_sent} файлов ({}), ошибок: {errors}",
                         format_bytes(bytes_sent)
                     );
                     self.push_log(self.status_line.clone());
@@ -269,29 +269,6 @@ impl DialogsState {
             self.lan_transfer.trigger_firewall_check();
         }
 
-        // Auto-start HTTP phone receiver on open so the QR code is visible IMMEDIATELY!
-        if self.lan_transfer.tab == 0
-            && self.lan_transfer.http_server.is_none()
-            && !self.lan_transfer.user_stopped_http
-        {
-            let tx = self.lan_transfer.ensure_channel();
-            let dst = PathBuf::from(self.lan_transfer.recv_dir.trim());
-            let pref_ip = self
-                .lan_transfer
-                .lan_ifaces
-                .get(self.lan_transfer.selected_ip_idx)
-                .map(|o| o.ip.as_str());
-            match start_phone_http_server(dst, pref_ip, tx) {
-                Ok(srv) => {
-                    self.lan_transfer.http_server = Some(srv);
-                }
-                Err(err) => {
-                    self.lan_transfer.user_stopped_http = true;
-                    self.lan_transfer.status_line = format!("Ошибка запуска: {err}");
-                }
-            }
-        }
-
         self.lan_transfer.poll_events();
 
         if self.lan_transfer.http_server.is_some()
@@ -303,15 +280,20 @@ impl DialogsState {
         }
 
         let mut open = self.show_lan_transfer;
+        let max_size = (ctx.screen_rect().size() - egui::Vec2::splat(24.0)).max(egui::Vec2::new(400.0, 300.0));
+        let win_size = Vec2::new(780.0_f32.min(max_size.x), 620.0_f32.min(max_size.y));
         egui::Window::new("WI-FI ПЕРЕДАЧА (ПК / ТЕЛЕФОН) — 1-В-1 БЕЗ ПОТЕРЬ")
             .open(&mut open)
             .order(egui::Order::Foreground)
             .movable(false)
             .collapsible(false)
-            .resizable(true)
-            .default_size(Vec2::new(780.0, 620.0))
+            .fixed_size(win_size)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("lan_transfer_body_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let t0 = steam_button_with_icon(
                         ui,
@@ -342,22 +324,6 @@ impl DialogsState {
                     );
                     if t1.clicked() {
                         self.lan_transfer.tab = 1;
-                        if self.lan_transfer.pc_service.is_none() {
-                            let tx = self.lan_transfer.ensure_channel();
-                            let dst = PathBuf::from(self.lan_transfer.recv_dir.trim());
-                            match start_pc_lan_service(dst, tx) {
-                                Ok(svc) => {
-                                    self.lan_transfer.status_line = format!(
-                                        "Поиск ПК в сети активен ({}:{})",
-                                        svc.local_ip, svc.tcp_port
-                                    );
-                                    self.lan_transfer.pc_service = Some(svc);
-                                }
-                                Err(err) => {
-                                    self.lan_transfer.status_line = format!("Ошибка: {err}");
-                                }
-                            }
-                        }
                     }
                 });
                 ui.separator();
@@ -372,7 +338,7 @@ impl DialogsState {
                         );
                     } else if self.lan_transfer.firewall_ok {
                         ui.label(
-                            egui::RichText::new("✓ Брандмауэр Windows: порты Wi-Fi открыты (45777–45779)")
+                            egui::RichText::new("Брандмауэр Windows: порты Wi-Fi открыты (45777–45779)")
                                 .size(11.5)
                                 .color(C::LED_GREEN),
                         );
@@ -397,7 +363,7 @@ impl DialogsState {
                             match request_open_windows_firewall() {
                                 Ok(()) => {
                                     self.lan_transfer.push_log(
-                                        "✓ Запрос на открытие портов 45777–45779 в Брандмауэре Windows отправлен."
+                                        "Запрос на открытие портов 45777–45779 в Брандмауэре Windows отправлен."
                                             .to_owned(),
                                     );
                                     self.lan_transfer.firewall_checked = false;
@@ -551,7 +517,7 @@ impl DialogsState {
                                     {
                                         ui.ctx().copy_text(url_clone.clone());
                                         self.lan_transfer.status_line =
-                                            "✓ Ссылка скопирована в буфер обмена.".to_owned();
+                                            "Ссылка скопирована в буфер обмена.".to_owned();
                                     }
                                     if steam_button_with_icon(
                                         ui,
@@ -573,6 +539,18 @@ impl DialogsState {
                                         }
                                     }
                                 });
+                                if self.lan_transfer.firewall_checked
+                                    && !self.lan_transfer.firewall_ok
+                                {
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        egui::RichText::new(
+                                            "Внимание: Брандмауэр Windows может блокировать телефон. Нажмите «Разрешить в Брандмауэре» выше.",
+                                        )
+                                        .size(11.0)
+                                        .color(C::LED_AMBER),
+                                    );
+                                }
                                 ui.add_space(4.0);
                                 if steam_button_with_icon(
                                     ui,
@@ -592,7 +570,7 @@ impl DialogsState {
                                 }
                             } else {
                                 ui.label(
-                                    egui::RichText::new("Приём с телефона остановлен.")
+                                    egui::RichText::new("Сервер выключен (запускается только по вашему нажатию).")
                                         .color(C::TXT_CREAM),
                                 );
                                 ui.add_space(6.0);
@@ -607,6 +585,22 @@ impl DialogsState {
                                 .clicked()
                                 {
                                     self.lan_transfer.user_stopped_http = false;
+                                    let tx = self.lan_transfer.ensure_channel();
+                                    let dst = PathBuf::from(self.lan_transfer.recv_dir.trim());
+                                    let pref_ip = self
+                                        .lan_transfer
+                                        .lan_ifaces
+                                        .get(self.lan_transfer.selected_ip_idx)
+                                        .map(|o| o.ip.as_str());
+                                    match start_phone_http_server(dst, pref_ip, tx) {
+                                        Ok(srv) => {
+                                            self.lan_transfer.http_server = Some(srv);
+                                        }
+                                        Err(err) => {
+                                            self.lan_transfer.status_line =
+                                                format!("Ошибка запуска: {err}");
+                                        }
+                                    }
                                 }
                             }
                         });
@@ -678,13 +672,47 @@ impl DialogsState {
                     });
                 } else {
                     if let Some(pc) = &self.lan_transfer.pc_service {
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "Ваш ПК в сети: {} ({}:{}) — приём 1-в-1 с проверкой BLAKE3 включён.",
-                                pc.machine_name, pc.local_ip, pc.tcp_port
-                            ))
-                            .color(C::LED_GREEN),
-                        );
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Ваш ПК в сети: {} ({}:{}) — приём 1-в-1 с проверкой BLAKE3 включён.",
+                                    pc.machine_name, pc.local_ip, pc.tcp_port
+                                ))
+                                .color(C::LED_GREEN),
+                            );
+                        });
+                    } else {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new("Поиск и приём ПК <-> ПК выключен.")
+                                    .color(C::TXT_CREAM),
+                            );
+                            if steam_button_with_icon(
+                                ui,
+                                "Включить поиск и приём ПК",
+                                SteamIcon::Play,
+                                SteamStyle::Green,
+                                Vec2::new(230.0, 26.0),
+                                true,
+                            )
+                            .clicked()
+                            {
+                                let tx = self.lan_transfer.ensure_channel();
+                                let dst = PathBuf::from(self.lan_transfer.recv_dir.trim());
+                                match start_pc_lan_service(dst, tx) {
+                                    Ok(svc) => {
+                                        self.lan_transfer.status_line = format!(
+                                            "Поиск ПК в сети активен ({}:{})",
+                                            svc.local_ip, svc.tcp_port
+                                        );
+                                        self.lan_transfer.pc_service = Some(svc);
+                                    }
+                                    Err(err) => {
+                                        self.lan_transfer.status_line = format!("Ошибка: {err}");
+                                    }
+                                }
+                            }
+                        });
                     }
                     ui.add_space(6.0);
                     ui.label(
@@ -845,6 +873,7 @@ impl DialogsState {
                             ui.label(egui::RichText::new(line).size(11.0).color(C::TXT_PARCH));
                         }
                     });
+                });
             });
 
         if !open {

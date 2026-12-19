@@ -183,8 +183,8 @@ impl HashAlgorithm {
     pub const fn label(self) -> &'static str {
         match self {
             Self::XxHash64 => "xxHash64 (макс. скорость)",
-            Self::Blake3 => "BLAKE3 (SIMD, криптостойкий)",
-            Self::Sha256 => "SHA-256 (криптостойкий)",
+            Self::Blake3 => "BLAKE3 (быстрая и точная проверка)",
+            Self::Sha256 => "SHA-256 (повышенная точность)",
             Self::Md5 => "MD5 (совместимый)",
         }
     }

@@ -14,7 +14,7 @@ impl DialogsState {
         let mut close_clicked = false;
         let mut action = None;
 
-        egui::Window::new("⚠ ВАЖНОЕ ПРЕДУПРЕЖДЕНИЕ")
+        egui::Window::new("ВАЖНОЕ ПРЕДУПРЕЖДЕНИЕ")
             .open(&mut open)
             .order(egui::Order::Foreground)
             .frame(super::steampunk_dialog_frame())
@@ -75,7 +75,7 @@ impl DialogsState {
     pub(super) fn draw_about_dialog(&mut self, ctx: &egui::Context) {
         let mut open = self.show_about;
         let mut close_clicked = false;
-                egui::Window::new("⚙ О МАШИНЕ — STEAMPUNK FILE SORTER 2")
+        egui::Window::new("О ПРОГРАММЕ — STEAMPUNK FILE SORTER 2")
             .open(&mut open)
             .order(egui::Order::Foreground)
             .frame(super::steampunk_dialog_frame())
@@ -102,7 +102,7 @@ impl DialogsState {
                                 .size(14.0)
                                 .color(C::TXT_GOLD),
                         );
-                        ui.label("Версия: 2.1.0 (чистый Rust Edition 2024 + egui/eframe + rodio + resvg)");
+                        ui.label("Версия: 2.2.0");
                         ui.label("Автор: Яковлев Антон | Лицензия: MIT");
                     });
                 });
@@ -129,7 +129,7 @@ impl DialogsState {
         let mut close = false;
         let mut action = None;
 
-        egui::Window::new(format!("⚙ {}", modal.title))
+        egui::Window::new(modal.title.clone())
             .frame(super::steampunk_dialog_frame())
             .order(egui::Order::Foreground)
             .collapsible(false)
@@ -147,9 +147,9 @@ impl DialogsState {
                             close = true;
                         }
                         let confirm_lbl = if kind == ModalConfirmKind::ConfirmDeleteDuplicates {
-                            "✓ Да, удалить копии"
+                            "Да, удалить копии"
                         } else {
-                            "✓ ПОДТВЕРДИТЬ"
+                            "ПОДТВЕРДИТЬ"
                         };
                         if ui.button(confirm_lbl).clicked() {
                             close = true;

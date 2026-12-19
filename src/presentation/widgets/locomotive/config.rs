@@ -126,11 +126,11 @@ impl AnimationConfig {
     pub const THERMAL_WARMUP_RATE: f32 = 1.45;
     pub const THERMAL_COOLDOWN_RATE: f32 = 0.85;
 
-    pub const SMOKE_PARTICLES_PER_FRAME: usize = 3;
-    pub const SMOKE_DECAY_RATE: f32 = 0.45;
-    pub const SMOKE_MIN_SIZE: f32 = 8.0;
-    pub const SMOKE_MAX_SIZE: f32 = 38.0;
-    pub const SMOKE_MAX_PARTICLES: usize = 150;
+    pub const SMOKE_PARTICLES_PER_FRAME: usize = 2;
+    pub const SMOKE_DECAY_RATE: f32 = 0.95;
+    pub const SMOKE_MIN_SIZE: f32 = 6.0;
+    pub const SMOKE_MAX_SIZE: f32 = 20.0;
+    pub const SMOKE_MAX_PARTICLES: usize = 70;
     pub const SMOKE_SPREAD_ANGLE: f32 = 25.0;
     pub const SMOKE_COOLDOWN_AFTER_STOP: f32 = 2.0;
 

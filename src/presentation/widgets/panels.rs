@@ -2,7 +2,7 @@ use crate::domain::entities::{
     CategoryId, CategoryStatsMap, HardwareInfo, LogEntry, LogLevel, SortResult,
 };
 use crate::presentation::theme::{
-    C, dark_text_edit, draw_led_dot, draw_rivet, draw_slotted_screw, draw_vertical_gradient,
+    C, dark_text_edit, draw_led_dot, draw_slotted_screw, draw_vertical_gradient,
     format_bytes,
 };
 use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, Stroke, Vec2};
@@ -248,80 +248,93 @@ pub fn draw_metrics_grid(
         ),
     ];
 
-    let avail_w = ui.available_width().max(560.0);
+    let avail_w = ui.available_width();
     let gap = 5.0_f32;
-    let card_w = ((avail_w - gap * 7.0) / 8.0).max(64.0);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        for (idx, (title, val, accent, tip)) in cards.iter().enumerate() {
-            let is_err_card = idx == 7;
-            let sense = if is_err_card {
-                egui::Sense::click()
-            } else {
-                egui::Sense::hover()
-            };
-            let (rect, resp) = ui.allocate_exact_size(Vec2::new(card_w, 38.0), sense);
-            let p = ui.painter();
-            let hov = resp.hovered();
-            p.rect_filled(
-                rect,
-                CornerRadius::same(4),
-                if hov && is_err_card {
-                    Color32::from_rgb(0x28, 0x13, 0x09)
+    let two_rows = avail_w < 620.0;
+    let cols = if two_rows { 4 } else { 8 };
+    let card_w = ((avail_w - gap * (cols - 1) as f32) / cols as f32).max(if two_rows { 76.0 } else { 64.0 });
+
+    let mut draw_row = |ui: &mut egui::Ui, start: usize, end: usize| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (idx, (title, val, accent, tip)) in cards.iter().enumerate().take(end).skip(start) {
+                let is_err_card = idx == 7;
+                let sense = if is_err_card {
+                    egui::Sense::click()
                 } else {
-                    C::BG_ABYSS
-                },
-            );
-            // Left colored indicator stripe
-            p.rect_filled(
-                Rect::from_min_size(
-                    rect.min + Vec2::new(1.0, 2.0),
-                    Vec2::new(3.0, rect.height() - 4.0),
-                ),
-                CornerRadius::same(2),
-                *accent,
-            );
-            p.rect_stroke(
-                rect,
-                CornerRadius::same(4),
-                Stroke::new(
-                    if is_err_card && result.errors_count > 0 {
-                        1.2_f32
-                    } else {
-                        0.9_f32
-                    },
+                    egui::Sense::hover()
+                };
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(card_w, 38.0), sense);
+                let p = ui.painter();
+                let hov = resp.hovered();
+                p.rect_filled(
+                    rect,
+                    CornerRadius::same(4),
                     if hov && is_err_card {
-                        C::BR_SHINE
-                    } else if is_err_card && result.errors_count > 0 {
-                        C::LED_HOT
+                        Color32::from_rgb(0x28, 0x13, 0x09)
                     } else {
-                        C::BR_DARK
+                        C::BG_ABYSS
                     },
-                ),
-                egui::StrokeKind::Inside,
-            );
+                );
+                // Left colored indicator stripe
+                p.rect_filled(
+                    Rect::from_min_size(
+                        rect.min + Vec2::new(1.0, 2.0),
+                        Vec2::new(3.0, rect.height() - 4.0),
+                    ),
+                    CornerRadius::same(2),
+                    *accent,
+                );
+                p.rect_stroke(
+                    rect,
+                    CornerRadius::same(4),
+                    Stroke::new(
+                        if is_err_card && result.errors_count > 0 {
+                            1.2_f32
+                        } else {
+                            0.9_f32
+                        },
+                        if hov && is_err_card {
+                            C::BR_SHINE
+                        } else if is_err_card && result.errors_count > 0 {
+                            C::LED_HOT
+                        } else {
+                            C::BR_DARK
+                        },
+                    ),
+                    egui::StrokeKind::Inside,
+                );
 
-            p.text(
-                Pos2::new(rect.left() + 8.0, rect.top() + 10.0),
-                egui::Align2::LEFT_CENTER,
-                *title,
-                FontId::proportional(9.0),
-                C::TXT_DIM,
-            );
-            p.text(
-                Pos2::new(rect.left() + 8.0, rect.top() + 26.0),
-                egui::Align2::LEFT_CENTER,
-                val,
-                FontId::monospace(13.5),
-                *accent,
-            );
+                p.text(
+                    Pos2::new(rect.left() + 8.0, rect.top() + 10.0),
+                    egui::Align2::LEFT_CENTER,
+                    *title,
+                    FontId::proportional(9.0),
+                    C::TXT_DIM,
+                );
+                p.text(
+                    Pos2::new(rect.left() + 8.0, rect.top() + 26.0),
+                    egui::Align2::LEFT_CENTER,
+                    val,
+                    FontId::monospace(13.5),
+                    *accent,
+                );
 
-            card_rects[idx] = rect;
-            if resp.on_hover_text(tip.as_str()).clicked() && is_err_card {
-                errors_clicked = true;
+                card_rects[idx] = rect;
+                if resp.on_hover_text(tip.as_str()).clicked() && is_err_card {
+                    errors_clicked = true;
+                }
             }
-        }
-    });
+        });
+    };
+
+    if two_rows {
+        draw_row(ui, 0, 4);
+        ui.add_space(gap);
+        draw_row(ui, 4, 8);
+    } else {
+        draw_row(ui, 0, 8);
+    }
 
     (errors_clicked, card_rects)
 }
@@ -376,7 +389,7 @@ pub fn draw_disks_list(ui: &mut egui::Ui, hw: &HardwareInfo) -> Option<String> {
         }
 
         let label = if disk.label.is_empty() { "Без метки" } else { disk.label.as_str() };
-        let star = if disk.mount_point.to_ascii_lowercase().starts_with('c') { " ★" } else { "" };
+        let star = if disk.mount_point.to_ascii_lowercase().starts_with('c') { " [ОС]" } else { "" };
         let drive_prefix = disk.mount_point.trim_end_matches(['\\', '/']);
         painter.text(
             Pos2::new(rect.left() + 12.0, rect.top() + 12.0),
@@ -439,19 +452,19 @@ pub fn draw_disks_list(ui: &mut egui::Ui, hw: &HardwareInfo) -> Option<String> {
 pub fn draw_optimizer_tips(ui: &mut egui::Ui, hw: &HardwareInfo, stats: &CategoryStatsMap) {
     let mut entries: Vec<(&str, Color32, String)> = Vec::new();
     entries.push((
-        "[✓ КАЛИБРОВКА]",
+        "[КАЛИБРОВКА]",
         C::LED_GREEN,
         format!(
-            "Потоков: {} · Буфер: {} КБ · BLAKE3 + SQLite WAL",
+            "Потоков: {} · Буфер: {} КБ · Проверка BLAKE3",
             hw.recommended_threads, hw.recommended_buffer_kb
         ),
     ));
 
     let ram_free_gb = (hw.ram_total_gb - hw.ram_used_gb).max(0.0);
     let (ram_badge, ram_col) = if hw.ram_used_percent > 85.0 {
-        ("[⚠ НАГРУЗКА]", C::LED_AMBER)
+        ("[НАГРУЗКА]", C::LED_AMBER)
     } else {
-        ("[✓ РЕСУРСЫ]", C::LED_TEAL)
+        ("[РЕСУРСЫ]", C::LED_TEAL)
     };
     entries.push((
         ram_badge,
@@ -464,7 +477,7 @@ pub fn draw_optimizer_tips(ui: &mut egui::Ui, hw: &HardwareInfo, stats: &Categor
 
     if let Some(low_disk) = hw.disks.iter().find(|d| d.used_percent > 80.0 && d.total_gb > 1.0) {
         entries.push((
-            "[⚠ РЕЗЕРВ <20%]",
+            "[РЕЗЕРВ <20%]",
             C::LED_AMBER,
             format!(
                 "Том {}: свободно {:.1} ГБ — включится пакетный режим.",
@@ -474,7 +487,7 @@ pub fn draw_optimizer_tips(ui: &mut egui::Ui, hw: &HardwareInfo, stats: &Categor
         ));
     } else if let Some(main_disk) = hw.disks.first() {
         entries.push((
-            "[✓ БУНКЕР]",
+            "[БУНКЕР]",
             C::LED_GREEN,
             format!(
                 "Том {} в норме: свободно {:.1} из {:.1} ГБ.",
@@ -599,8 +612,7 @@ pub struct LogPanelRects {
     pub double_clicked_entry: Option<LogEntry>,
 }
 
-/// Renders the onboard log stream (`БОРТОВОЙ ЖУРНАЛ`) with search, bordered LED filter pills,
-/// and inner `◆ БОРТОВОЙ ЖУРНАЛ МАШИНЫ` header (`main_window.png`).
+/// Renders the onboard log stream (`БОРТОВОЙ ЖУРНАЛ`) with search and bordered LED filter pills.
 pub fn draw_log_panel(ui: &mut egui::Ui, logs: &[LogEntry], filters: &mut LogFilters) -> LogPanelRects {
     let mut search_rect = Rect::NOTHING;
     let mut err_rect = Rect::NOTHING;
@@ -632,25 +644,6 @@ pub fn draw_log_panel(ui: &mut egui::Ui, logs: &[LogEntry], filters: &mut LogFil
         .corner_radius(CornerRadius::same(4))
         .inner_margin(egui::Margin::same(6))
         .show(ui, |ui| {
-            // Inner journal header bar matching `◆ БОРТОВОЙ ЖУРНАЛ МАШИНЫ`
-            let h_w = ui.available_width().max(120.0);
-            let (hrect, _) = ui.allocate_exact_size(Vec2::new(h_w, 20.0), egui::Sense::hover());
-            let hp = ui.painter();
-            draw_vertical_gradient(hp, hrect, Color32::from_rgb(0x28, 0x16, 0x07), Color32::from_rgb(0x16, 0x0b, 0x03));
-            hp.line_segment(
-                [hrect.left_bottom(), hrect.right_bottom()],
-                Stroke::new(1.0_f32, C::BR_DARK),
-            );
-            draw_rivet(hp, Pos2::new(hrect.right() - 8.0, hrect.center().y), 1.8);
-            hp.text(
-                Pos2::new(hrect.left() + 8.0, hrect.center().y),
-                egui::Align2::LEFT_CENTER,
-                "◆  БОРТОВОЙ ЖУРНАЛ МАШИНЫ",
-                FontId::proportional(10.0),
-                C::TXT_GOLD,
-            );
-            ui.add_space(3.0);
-
             let avail_h = ui.available_height().max(95.0);
             egui::ScrollArea::vertical()
                 .max_height(avail_h)

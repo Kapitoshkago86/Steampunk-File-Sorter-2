@@ -19,15 +19,15 @@ pub enum SystemTab {
 
 impl SystemTab {
     pub const ALL: [(Self, &'static str); 9] = [
-        (Self::Config, "💻 Конфигурация"),
-        (Self::Cpu, "⚙ CPU"),
-        (Self::Ram, "🧠 RAM"),
-        (Self::Gpu, "🎮 GPU / Процесс"),
-        (Self::Disks, "💾 Диски"),
-        (Self::Network, "🌐 Сеть"),
-        (Self::Processes, "⚡ Процессы"),
-        (Self::Temperatures, "🌡 Температуры"),
-        (Self::Recommendations, "🔧 Рекомендации"),
+        (Self::Config, "Конфигурация"),
+        (Self::Cpu, "CPU"),
+        (Self::Ram, "RAM"),
+        (Self::Gpu, "GPU / Процесс"),
+        (Self::Disks, "Диски"),
+        (Self::Network, "Сеть"),
+        (Self::Processes, "Процессы"),
+        (Self::Temperatures, "Температуры"),
+        (Self::Recommendations, "Рекомендации"),
     ];
 }
 
@@ -42,13 +42,14 @@ impl DialogsState {
         let mut close_clicked = false;
         let mut action = None;
 
-        egui::Window::new("⚙ ПАСПОРТ МАШИНЫ — СВОДКА СИСТЕМЫ")
+        let max_size = (ctx.screen_rect().size() - egui::Vec2::splat(24.0)).max(egui::Vec2::new(400.0, 300.0));
+        let win_size = egui::Vec2::new(820.0_f32.min(max_size.x), 540.0_f32.min(max_size.y));
+        egui::Window::new("ПАСПОРТ ПК — СВОДКА СИСТЕМЫ")
             .open(&mut open)
             .order(egui::Order::Foreground)
             .frame(super::steampunk_dialog_frame())
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .default_size([820.0, 540.0])
-            .min_size([720.0, 460.0])
+            .fixed_size(win_size)
             .movable(false)
             .collapsible(false)
             .show(ctx, |ui| {
@@ -262,7 +263,7 @@ impl DialogsState {
                             kv(ui, "Рекомендуемые потоки:", &format!("{}", hw.recommended_threads));
                             kv(ui, "Рекомендуемый буфер I/O:", &format!("{} КБ", hw.recommended_buffer_kb));
                             kv(ui, "Рекомендуемый хэш:", "xxHash64 (SIMD-ускорение)");
-                            kv(ui, "Кэш сканирования:", "SQLite WAL (вкл.)");
+                            kv(ui, "Кэш сканирования:", "Включён");
                             ui.add_space(8.0);
                             if ui.button("ПРИМЕНИТЬ РЕКОМЕНДАЦИИ В 1 КЛИК").clicked() {
                                 action = Some(DialogAction::ApplyRecommendedSettings);

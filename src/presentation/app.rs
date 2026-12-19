@@ -14,8 +14,8 @@ use crate::infrastructure::hardware::{
 use crate::infrastructure::inspector::{InspectionReport, export_doubtful_files, spawn_quality_inspection};
 use crate::infrastructure::audio::{SoundEffect, play_effect};
 use crate::infrastructure::settings::{
-    WindowState, load_settings, play_sound_notification_with_volume, save_settings_atomic,
-    save_window_state,
+    WindowState, load_settings, load_window_state, play_sound_notification_with_volume,
+    save_settings_atomic, save_window_state,
 };
 use crate::infrastructure::watcher::AutopilotWatcher;
 use crate::presentation::theme::{
@@ -107,6 +107,7 @@ pub struct SteampunkSorterApp {
     last_frame_time: Instant,
     last_saved_window: (f32, f32),
     pending_window_save: Option<(f32, f32, Instant)>,
+    hovered_resize_dir: Option<egui::viewport::ResizeDirection>,
     force_close_requested: bool,
 }
 
@@ -128,6 +129,7 @@ impl SteampunkSorterApp {
             window_state_path: base_dir.join("config").join("window_state.json"),
         };
 
+        let win_state = load_window_state(&paths.window_state_path);
         let mut settings = load_settings(&paths.settings_path);
         let hw_monitor = HardwareMonitor::new();
         let hw = hw_monitor.latest_snapshot();
@@ -214,9 +216,141 @@ impl SteampunkSorterApp {
             center_panel_rect: Rect::NOTHING,
             bottom_panel_rect: Rect::NOTHING,
             last_frame_time: Instant::now(),
-            last_saved_window: (1440.0, 920.0),
+            last_saved_window: (win_state.width, win_state.height),
             pending_window_save: None,
+            hovered_resize_dir: None,
             force_close_requested: false,
+        }
+    }
+
+    fn toggle_maximize(&self, ctx: &egui::Context) {
+        let (is_max, monitor_size) = ctx.input(|i| {
+            let vp = i.viewport();
+            (vp.maximized.unwrap_or(false), vp.monitor_size)
+        });
+        if is_max {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
+            let nearly_full = monitor_size.is_some_and(|mon| {
+                self.last_saved_window.0 >= mon.x * 0.94 && self.last_saved_window.1 >= mon.y * 0.94
+            });
+            if nearly_full {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(1360.0, 820.0)));
+            }
+        } else {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+        }
+    }
+
+    fn handle_window_resize_chrome(&mut self, ctx: &egui::Context) {
+        let (is_max, minimized, hover_pos, primary_pressed) = ctx.input(|i| {
+            let vp = i.viewport();
+            (
+                vp.maximized.unwrap_or(false),
+                vp.minimized.unwrap_or(false),
+                i.pointer.hover_pos(),
+                i.pointer.primary_pressed(),
+            )
+        });
+        if is_max || minimized {
+            self.hovered_resize_dir = None;
+            return;
+        }
+        let screen = ctx.screen_rect();
+        let dir = hover_pos.and_then(|pos| detect_resize_direction(screen, pos));
+        self.hovered_resize_dir = dir;
+        if let Some(d) = dir {
+            use egui::viewport::ResizeDirection as Rd;
+            let cursor = match d {
+                Rd::East | Rd::West => egui::CursorIcon::ResizeHorizontal,
+                Rd::North | Rd::South => egui::CursorIcon::ResizeVertical,
+                Rd::NorthWest | Rd::SouthEast => egui::CursorIcon::ResizeNwSe,
+                Rd::NorthEast | Rd::SouthWest => egui::CursorIcon::ResizeNeSw,
+            };
+            ctx.set_cursor_icon(cursor);
+            // Fire BeginResize strictly once on primary_pressed so Windows DWM owns the drag loop.
+            if primary_pressed {
+                ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(d));
+            }
+        }
+    }
+
+    fn draw_window_resize_overlay(&self, ctx: &egui::Context) {
+        let (is_max, minimized) = ctx.input(|i| {
+            let vp = i.viewport();
+            (vp.maximized.unwrap_or(false), vp.minimized.unwrap_or(false))
+        });
+        if is_max || minimized {
+            return;
+        }
+        let screen = ctx.screen_rect();
+        let p = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::new("window_resize_chrome"),
+        ));
+
+        // Subtle brass/gold highlight along the hovered edge or corner.
+        if let Some(dir) = self.hovered_resize_dir {
+            use egui::viewport::ResizeDirection as Rd;
+            let glow = egui::Color32::from_rgba_unmultiplied(
+                C::BR_SHINE.r(),
+                C::BR_SHINE.g(),
+                C::BR_SHINE.b(),
+                185,
+            );
+            let stroke = Stroke::new(2.0_f32, glow);
+            let (l, r, t, b) = (
+                screen.left() + 1.0,
+                screen.right() - 1.0,
+                screen.top() + 1.0,
+                screen.bottom() - 1.0,
+            );
+            let corner_len = 26.0_f32;
+            match dir {
+                Rd::North => {
+                    p.line_segment([Pos2::new(l, t), Pos2::new(r, t)], stroke);
+                }
+                Rd::South => {
+                    p.line_segment([Pos2::new(l, b), Pos2::new(r, b)], stroke);
+                }
+                Rd::West => {
+                    p.line_segment([Pos2::new(l, t), Pos2::new(l, b)], stroke);
+                }
+                Rd::East => {
+                    p.line_segment([Pos2::new(r, t), Pos2::new(r, b)], stroke);
+                }
+                Rd::NorthWest => {
+                    p.line_segment([Pos2::new(l, t), Pos2::new(l + corner_len, t)], stroke);
+                    p.line_segment([Pos2::new(l, t), Pos2::new(l, t + corner_len)], stroke);
+                }
+                Rd::NorthEast => {
+                    p.line_segment([Pos2::new(r - corner_len, t), Pos2::new(r, t)], stroke);
+                    p.line_segment([Pos2::new(r, t), Pos2::new(r, t + corner_len)], stroke);
+                }
+                Rd::SouthWest => {
+                    p.line_segment([Pos2::new(l, b), Pos2::new(l + corner_len, b)], stroke);
+                    p.line_segment([Pos2::new(l, b - corner_len), Pos2::new(l, b)], stroke);
+                }
+                Rd::SouthEast => {
+                    p.line_segment([Pos2::new(r - corner_len, b), Pos2::new(r, b)], stroke);
+                    p.line_segment([Pos2::new(r, b - corner_len), Pos2::new(r, b)], stroke);
+                }
+            }
+        }
+
+        // Bottom-right steampunk brass diagonal resize grip (`///`).
+        let rb = screen.right_bottom();
+        let hi = egui::Color32::from_rgba_unmultiplied(
+            C::BR_LIGHT.r(),
+            C::BR_LIGHT.g(),
+            C::BR_LIGHT.b(),
+            200,
+        );
+        let sh = egui::Color32::from_rgba_unmultiplied(0, 0, 0, 175);
+        for offset in [4.0_f32, 8.0_f32, 12.0_f32] {
+            let a = Pos2::new(rb.x - offset, rb.y - 2.0);
+            let b = Pos2::new(rb.x - 2.0, rb.y - offset);
+            p.line_segment([a + Vec2::new(0.8, 0.8), b + Vec2::new(0.8, 0.8)], Stroke::new(1.0_f32, sh));
+            p.line_segment([a, b], Stroke::new(1.2_f32, hi));
         }
     }
 
@@ -1168,18 +1302,16 @@ impl SteampunkSorterApp {
     }
 
     fn draw_header(&mut self, ui: &mut egui::Ui, time_secs: f64) {
-        let width = ui.available_width().max(800.0);
+        let width = ui.available_width().max(640.0);
         let (rect, header_resp) =
             ui.allocate_exact_size(Vec2::new(width, 90.0), egui::Sense::click_and_drag());
-        if header_resp.drag_started_by(egui::PointerButton::Primary) {
+        if self.hovered_resize_dir.is_none()
+            && header_resp.drag_started_by(egui::PointerButton::Primary)
+        {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
-        if header_resp.double_clicked() {
-            let is_max = ui
-                .ctx()
-                .input(|i| i.viewport().maximized.unwrap_or(false));
-            ui.ctx()
-                .send_viewport_cmd(egui::ViewportCommand::Maximized(!is_max));
+        if self.hovered_resize_dir.is_none() && header_resp.double_clicked() {
+            self.toggle_maximize(ui.ctx());
         }
         let painter = ui.painter();
 
@@ -1303,15 +1435,13 @@ impl SteampunkSorterApp {
             let plate_w = (ui.available_width() - 238.0).max(240.0);
             let (plate_rect, plate_resp) =
                 ui.allocate_exact_size(Vec2::new(plate_w, 66.0), egui::Sense::click_and_drag());
-            if plate_resp.drag_started_by(egui::PointerButton::Primary) {
+            if self.hovered_resize_dir.is_none()
+                && plate_resp.drag_started_by(egui::PointerButton::Primary)
+            {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
             }
-            if plate_resp.double_clicked() {
-                let is_max = ui
-                    .ctx()
-                    .input(|i| i.viewport().maximized.unwrap_or(false));
-                ui.ctx()
-                    .send_viewport_cmd(egui::ViewportCommand::Maximized(!is_max));
+            if self.hovered_resize_dir.is_none() && plate_resp.double_clicked() {
+                self.toggle_maximize(ui.ctx());
             }
             let p = ui.painter();
             draw_vertical_gradient(
@@ -1468,9 +1598,7 @@ impl SteampunkSorterApp {
             if resp.clicked() {
                 match kind {
                     0 => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
-                    1 => ui
-                        .ctx()
-                        .send_viewport_cmd(egui::ViewportCommand::Maximized(!is_max)),
+                    1 => self.toggle_maximize(ui.ctx()),
                     _ => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
                 }
             }
@@ -1575,12 +1703,8 @@ impl SteampunkSorterApp {
     }
 
     fn draw_left_panel(&mut self, ui: &mut egui::Ui, _time_secs: f64) {
-        egui::ScrollArea::vertical()
-            .id_salt("left_panel_scroll")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
         let busy = self.is_busy();
-        let full_w = ui.available_width().max(220.0);
+        let full_w = (ui.available_width() - 4.0).max(150.0);
         let has_src = !self.source_path.trim().is_empty() || !self.extra_sources.is_empty();
         let has_dest = !self.dest_path.trim().is_empty();
 
@@ -1709,7 +1833,7 @@ impl SteampunkSorterApp {
         self.target_rects.insert("dest_edit", dest_resp.rect);
         if invalid_nesting {
             ui.label(
-                egui::RichText::new("⚠ Запрещён системный каталог Windows!")
+                egui::RichText::new("Запрещён системный каталог Windows!")
                     .size(9.0)
                     .color(C::LED_HOT),
             );
@@ -2093,8 +2217,14 @@ impl SteampunkSorterApp {
             }
         }
         self.target_rects.insert("chk_safe_copy", b_safe.rect);
+    }
 
-        ui.add_space(6.0);
+    fn draw_left_panel_footer(&mut self, ui: &mut egui::Ui) {
+        let busy = self.is_busy();
+        let full_w = (ui.available_width() - 4.0).max(150.0);
+        ui.add_space(4.0);
+        draw_copper_divider(ui);
+        ui.add_space(3.0);
         let (pause_lbl, pause_icon) = if !busy {
             ("ПАУЗА", SteamIcon::Pause)
         } else if self.control.is_paused() {
@@ -2145,7 +2275,6 @@ impl SteampunkSorterApp {
                 self.control.cancel();
             }
         });
-            });
     }
 
     fn draw_center_panel(&mut self, ui: &mut egui::Ui, time_secs: f64) {
@@ -2296,13 +2425,18 @@ impl SteampunkSorterApp {
                 } else {
                     format!("{} потоков", self.hw.logical_cores)
                 };
+                let gauge_sz = if ui.ctx().screen_rect().width() < 1260.0 {
+                    74.0
+                } else {
+                    92.0
+                };
                 let r_cpu = draw_manometer(
                     ui,
                     "CPU",
                     self.hw.cpu_usage_percent,
                     &cpu_sub,
                     C::LED_AMBER,
-                    92.0,
+                    gauge_sz,
                     "man_cpu",
                 );
                 let cpu_rect = r_cpu.rect;
@@ -2326,7 +2460,7 @@ impl SteampunkSorterApp {
                     self.hw.ram_used_percent,
                     &ram_sub,
                     C::LED_GREEN,
-                    92.0,
+                    gauge_sz,
                     "man_ram",
                 );
                 let ram_rect = r_ram.rect;
@@ -2357,7 +2491,7 @@ impl SteampunkSorterApp {
                     self.hw.gpu_vram_used_percent,
                     &gpu_sub,
                     C::CU_BRIGHT,
-                    92.0,
+                    gauge_sz,
                     "man_gpu",
                 );
                 let gpu_rect = r_gpu.rect;
@@ -2669,6 +2803,7 @@ impl eframe::App for SteampunkSorterApp {
         let dt = now.duration_since(self.last_frame_time).as_secs_f32();
         self.last_frame_time = now;
 
+        self.handle_window_resize_chrome(ctx);
         self.poll_worker();
         self.poll_autopilot_and_inspector();
         self.handle_hotkeys(ctx);
@@ -2684,12 +2819,18 @@ impl eframe::App for SteampunkSorterApp {
             });
         }
 
-        // Persist window dimensions (only when not maximized) with a 600ms debounce
-        let is_maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        // Persist window dimensions (only when genuinely windowed) with a 600ms debounce
+        let (is_maximized, monitor_size) = ctx.input(|i| {
+            let vp = i.viewport();
+            (vp.maximized.unwrap_or(false), vp.monitor_size)
+        });
         let screen = ctx.screen_rect();
+        let is_pseudo_max = monitor_size
+            .is_some_and(|mon| screen.width() >= mon.x * 0.96 && screen.height() >= mon.y * 0.96);
         if !is_maximized
-            && screen.width() >= 800.0
-            && screen.height() >= 560.0
+            && !is_pseudo_max
+            && screen.width() >= 1040.0
+            && screen.height() >= 680.0
             && ((screen.width() - self.last_saved_window.0).abs() > 24.0
                 || (screen.height() - self.last_saved_window.1).abs() > 24.0)
         {
@@ -2815,23 +2956,35 @@ impl eframe::App for SteampunkSorterApp {
         self.side_pipes
             .step(self.is_busy(), self.settings.enable_animations, dt);
 
+        let compact = screen.width() < 1260.0;
+
         // Left Control Deck (outer 34px gutter reserved for the left vertical water/steam pipe)
         egui::SidePanel::left("steampunk_left")
             .resizable(true)
-            .default_width(308.0)
-            .width_range(282.0..=386.0)
+            .default_width(if compact { 256.0 } else { 308.0 })
+            .width_range(244.0..=386.0)
             .frame(egui::Frame::new().fill(C::BG_DEEP).inner_margin(egui::Margin {
-                left: 34,
-                right: 10,
+                left: 36,
+                right: 14,
                 top: 4,
                 bottom: 4,
             }))
             .show(ctx, |ui| {
                 let panel_rect = ui.max_rect();
                 draw_chassis_background(ui.painter(), panel_rect);
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    self.draw_left_panel(ui, time_secs);
-                });
+                let scroll_h = (ui.available_height() - 48.0).max(120.0);
+                egui::Frame::NONE
+                    .inner_margin(egui::Margin::symmetric(4, 0))
+                    .show(ui, |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt("left_panel_scroll")
+                            .max_height(scroll_h)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                self.draw_left_panel(ui, time_secs);
+                            });
+                        self.draw_left_panel_footer(ui);
+                    });
                 draw_vertical_copper_pipe(
                     ui.painter(),
                     panel_rect.right() - 2.0,
@@ -2843,8 +2996,8 @@ impl eframe::App for SteampunkSorterApp {
         // Right Analytical Register (outer 34px gutter reserved for the right vertical water/steam pipe)
         egui::SidePanel::right("steampunk_right")
             .resizable(true)
-            .default_width(318.0)
-            .width_range(282.0..=380.0)
+            .default_width(if compact { 260.0 } else { 318.0 })
+            .width_range(244.0..=380.0)
             .frame(egui::Frame::new().fill(C::BG_DEEP).inner_margin(egui::Margin {
                 left: 10,
                 right: 34,
@@ -3137,8 +3290,79 @@ impl eframe::App for SteampunkSorterApp {
             }
         }
 
+        // Draw borderless resize edge glow and brass bottom-right grip (when not maximized)
+        self.draw_window_resize_overlay(ctx);
+
         // Draw steampunk brass cursor + optional steam trail on the top-most overlay layer
         let cursor_steam = self.settings.enable_animations && self.settings.cursor_steam_enabled;
         self.cursor.show(ctx, cursor_steam, dt);
+    }
+}
+
+/// Detects which borderless window edge or corner the pointer is hovering.
+/// Corners (14×14 px) always take priority over edges (6 px).
+#[must_use]
+fn detect_resize_direction(screen: Rect, pos: Pos2) -> Option<egui::viewport::ResizeDirection> {
+    if !screen.contains(pos) {
+        return None;
+    }
+    use egui::viewport::ResizeDirection as Rd;
+    let corner = 14.0_f32;
+    let edge = 6.0_f32;
+
+    let dl = pos.x - screen.left();
+    let dr = screen.right() - pos.x;
+    let dt = pos.y - screen.top();
+    let db = screen.bottom() - pos.y;
+
+    if dl <= corner && dt <= corner {
+        return Some(Rd::NorthWest);
+    }
+    if dr <= corner && dt <= corner {
+        return Some(Rd::NorthEast);
+    }
+    if dl <= corner && db <= corner {
+        return Some(Rd::SouthWest);
+    }
+    if dr <= corner && db <= corner {
+        return Some(Rd::SouthEast);
+    }
+
+    if dt <= edge {
+        Some(Rd::North)
+    } else if db <= edge {
+        Some(Rd::South)
+    } else if dl <= edge {
+        Some(Rd::West)
+    } else if dr <= edge {
+        Some(Rd::East)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::viewport::ResizeDirection as Rd;
+
+    #[test]
+    fn detects_all_eight_resize_directions_and_interior() {
+        let r = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1200.0, 800.0));
+        // Corners take priority over edges
+        assert_eq!(detect_resize_direction(r, Pos2::new(2.0, 2.0)), Some(Rd::NorthWest));
+        assert_eq!(detect_resize_direction(r, Pos2::new(12.0, 12.0)), Some(Rd::NorthWest));
+        assert_eq!(detect_resize_direction(r, Pos2::new(1190.0, 10.0)), Some(Rd::NorthEast));
+        assert_eq!(detect_resize_direction(r, Pos2::new(10.0, 790.0)), Some(Rd::SouthWest));
+        assert_eq!(detect_resize_direction(r, Pos2::new(1195.0, 795.0)), Some(Rd::SouthEast));
+        // Edges
+        assert_eq!(detect_resize_direction(r, Pos2::new(600.0, 3.0)), Some(Rd::North));
+        assert_eq!(detect_resize_direction(r, Pos2::new(600.0, 797.0)), Some(Rd::South));
+        assert_eq!(detect_resize_direction(r, Pos2::new(3.0, 400.0)), Some(Rd::West));
+        assert_eq!(detect_resize_direction(r, Pos2::new(1197.0, 400.0)), Some(Rd::East));
+        // Interior & outside
+        assert_eq!(detect_resize_direction(r, Pos2::new(600.0, 400.0)), None);
+        assert_eq!(detect_resize_direction(r, Pos2::new(600.0, 8.0)), None);
+        assert_eq!(detect_resize_direction(r, Pos2::new(-1.0, 400.0)), None);
     }
 }

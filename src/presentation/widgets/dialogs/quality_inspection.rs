@@ -13,15 +13,15 @@ impl DialogsState {
         let mut close_clicked = false;
         let mut action = None;
 
-        let default_size = egui::vec2(820.0, 540.0);
+        let max_size = (ctx.screen_rect().size() - egui::Vec2::splat(24.0)).max(egui::Vec2::new(400.0, 300.0));
+        let win_size = egui::vec2(820.0_f32.min(max_size.x), 540.0_f32.min(max_size.y));
 
         egui::Window::new("ИНСПЕКЦИЯ КАЧЕСТВА — ПОХОЖИЕ ФОТО И БИТЫЕ ФАЙЛЫ")
             .open(&mut open)
             .order(egui::Order::Foreground)
             .frame(super::steampunk_dialog_frame())
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .default_size(default_size)
-            .min_size([680.0, 440.0])
+            .fixed_size(win_size)
             .movable(false)
             .resizable(true)
             .collapsible(false)
@@ -37,7 +37,7 @@ impl DialogsState {
                 ui.horizontal(|ui| {
                     let can_run = !files.is_empty() && !self.inspection_busy;
                     if ui
-                        .add_enabled(can_run, egui::Button::new("🔍 ЗАПУСТИТЬ ИНСПЕКЦИЮ"))
+                        .add_enabled(can_run, egui::Button::new("ЗАПУСТИТЬ ИНСПЕКЦИЮ"))
                         .clicked()
                     {
                         self.inspection_busy = true;

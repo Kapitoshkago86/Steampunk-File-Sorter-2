@@ -99,7 +99,7 @@ impl VideoConverterUiState {
                         .unwrap_or("video.mp4");
                     let suffix = note.map_or(String::new(), |n| format!(" [{n}]"));
                     self.push_log(format!(
-                        "✓ {name}: {} → {}{suffix}",
+                        "{name}: {} -> {}{suffix}",
                         format_bytes(src_size),
                         format_bytes(dst_size)
                     ));
@@ -123,7 +123,7 @@ impl VideoConverterUiState {
                         format!("Остановлено. Готово: {converted}, ошибок: {failed}")
                     } else {
                         format!(
-                            "✓ Завершено за {elapsed_secs:.1} с: {converted} в MP4, сэкономлено {}, ошибок: {failed}",
+                            "Завершено за {elapsed_secs:.1} с: {converted} в MP4, сэкономлено {}, ошибок: {failed}",
                             format_bytes(saved)
                         )
                     };
@@ -135,7 +135,7 @@ impl VideoConverterUiState {
                         Ok(caps) => {
                             self.caps = caps;
                             self.caps_probed = true;
-                            self.status_line = "✓ FFmpeg готов к работе!".to_owned();
+                            self.status_line = "FFmpeg готов к работе.".to_owned();
                         }
                         Err(err) => {
                             self.status_line = format!("Ошибка: {err}");
@@ -216,15 +216,20 @@ impl DialogsState {
         }
 
         let mut open = self.show_video_converter;
+        let max_size = (ctx.screen_rect().size() - egui::Vec2::splat(24.0)).max(egui::Vec2::new(400.0, 300.0));
+        let win_size = Vec2::new(780.0_f32.min(max_size.x), 600.0_f32.min(max_size.y));
         egui::Window::new("КОНВЕРТАЦИЯ ВИДЕО В MP4 (ВСЕ ФОРМАТЫ · БЕЗ ПОТЕРИ ДАТ)")
             .open(&mut open)
             .order(egui::Order::Foreground)
             .movable(false)
             .collapsible(false)
-            .resizable(true)
-            .default_size(Vec2::new(780.0, 600.0))
+            .fixed_size(win_size)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("video_converter_body_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
                 // FFmpeg status bar
                 if !self.video_converter.caps_probed {
                     ui.label(
@@ -241,7 +246,7 @@ impl DialogsState {
                         "Режим процессора H.264 + быстрая перепаковка (все форматы поддерживаются)."
                     };
                     ui.label(
-                        egui::RichText::new(format!("✓ FFmpeg готов · {gpu_note}"))
+                        egui::RichText::new(format!("FFmpeg готов · {gpu_note}"))
                             .color(C::LED_GREEN),
                     );
                 } else {
@@ -548,6 +553,7 @@ impl DialogsState {
                             ui.label(egui::RichText::new(line).size(11.0).color(C::TXT_PARCH));
                         }
                     });
+                });
             });
 
         if !open {

@@ -10,13 +10,14 @@ impl DialogsState {
         let mut close_clicked = false;
         let mut action = None;
 
-        egui::Window::new("📜 БОРТОВОЙ САМОПИСЕЦ — ЖУРНАЛ СОБЫТИЙ")
+        let max_size = (ctx.screen_rect().size() - egui::Vec2::splat(24.0)).max(egui::Vec2::new(400.0, 300.0));
+        let win_size = egui::Vec2::new(820.0_f32.min(max_size.x), 520.0_f32.min(max_size.y));
+        egui::Window::new("БОРТОВОЙ САМОПИСЕЦ — ЖУРНАЛ СОБЫТИЙ")
             .open(&mut open)
             .order(egui::Order::Foreground)
             .frame(super::steampunk_dialog_frame())
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .default_size([820.0, 520.0])
-            .min_size([700.0, 440.0])
+            .fixed_size(win_size)
             .collapsible(false)
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -83,9 +84,9 @@ impl DialogsState {
                         .striped(true)
                         .spacing([12.0, 4.0])
                         .show(ui, |ui| {
-                            ui.strong("⏰ Время");
-                            ui.strong("📊 Уровень");
-                            ui.strong("📝 Сообщение");
+                            ui.strong("Время");
+                            ui.strong("Уровень");
+                            ui.strong("Сообщение");
                             ui.end_row();
 
                             for entry in &visible {

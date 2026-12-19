@@ -275,7 +275,7 @@ impl LocomotiveBar {
                     let age = 1.0 - sp.life;
                     let fade_in = (age / 0.14).clamp(0.0, 1.0);
                     let fade_out = sp.life.powf(0.85);
-                    let alpha = (fade_in * fade_out * 180.0).clamp(0.0, 255.0) as u8;
+                    let alpha = (fade_in * fade_out * 58.0).clamp(0.0, 255.0) as u8;
                     if alpha == 0 {
                         continue;
                     }

@@ -294,20 +294,21 @@ impl DialogsState {
         let mut open = self.show_preview;
         let mut close_clicked = false;
         let mut action = None;
-        egui::Window::new("👁 ОКУЛЯР · ОСМОТР ФАЙЛОВ И ПЛАНА УКЛАДКИ")
+        let max_size = (ctx.screen_rect().size() - egui::Vec2::splat(24.0)).max(egui::Vec2::new(400.0, 300.0));
+        let win_size = egui::Vec2::new(920.0_f32.min(max_size.x), 580.0_f32.min(max_size.y));
+        egui::Window::new("ПРОСМОТР ФАЙЛОВ И ПЛАНА УКЛАДКИ")
             .open(&mut open)
             .order(egui::Order::Foreground)
             .frame(super::steampunk_dialog_frame())
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .default_size([920.0, 580.0])
-            .min_size([780.0, 480.0])
+            .fixed_size(win_size)
             .collapsible(false)
             .show(ctx, |ui| {
                 // Top toolbar: folder/file picker + search + category chips
                 ui.horizontal(|ui| {
                     if ui
                         .button(
-                            egui::RichText::new("📁 ВЫБРАТЬ ПАПКУ...")
+                            egui::RichText::new("ВЫБРАТЬ ПАПКУ...")
                                 .strong()
                                 .color(C::LED_GREEN),
                         )
@@ -320,7 +321,7 @@ impl DialogsState {
                     }
                     if ui
                         .button(
-                            egui::RichText::new("📂 ВЫБРАТЬ ФАЙЛ С ДИСКА...")
+                            egui::RichText::new("ВЫБРАТЬ ФАЙЛ С ДИСКА...")
                                 .strong()
                                 .color(C::TXT_GOLD),
                         )
@@ -379,7 +380,7 @@ impl DialogsState {
                                 ui.add_space(8.0);
                             }
                             ui.label(
-                                egui::RichText::new("👁 ОКУЛЯР ГОТОВ К ОСМОТРУ")
+                                egui::RichText::new("ПРОСМОТР ГОТОВ")
                                     .strong()
                                     .size(16.0)
                                     .color(C::TXT_GOLD),
@@ -387,8 +388,8 @@ impl DialogsState {
                             ui.add_space(10.0);
                             ui.label(
                                 egui::RichText::new(
-                                    "Нажмите «📂 ВЫБРАТЬ ФАЙЛ С ДИСКА...», чтобы сразу осмотреть любой файл,\n\
-                                     либо выполните «СНЯТЬ ОПИСЬ» в главном окне, чтобы увидеть все файлы и план их укладки.",
+                                    "Нажмите «ВЫБРАТЬ ФАЙЛ С ДИСКА...», чтобы сразу осмотреть любой файл,\n\
+                                     либо выполните «1. АНАЛИЗ ФАЙЛОВ» в главном окне, чтобы увидеть все файлы и план их укладки.",
                                 )
                                 .size(12.5)
                                 .color(C::TXT_PARCH),
@@ -397,7 +398,7 @@ impl DialogsState {
                             ui.horizontal(|ui| {
                                 if ui
                                     .button(
-                                        egui::RichText::new("📁 ВЫБРАТЬ ПАПКУ ДЛЯ ОСМОТРА")
+                                        egui::RichText::new("ВЫБРАТЬ ПАПКУ ДЛЯ ПРОСМОТРА")
                                             .strong()
                                             .size(13.0)
                                             .color(C::LED_GREEN),
@@ -412,7 +413,7 @@ impl DialogsState {
                                 ui.add_space(8.0);
                                 if ui
                                     .button(
-                                        egui::RichText::new("📂 ВЫБРАТЬ ФАЙЛ ДЛЯ ПРЕДПРОСМОТРА")
+                                        egui::RichText::new("ВЫБРАТЬ ФАЙЛ ДЛЯ ПРЕДПРОСМОТРА")
                                             .strong()
                                             .size(13.0)
                                             .color(C::TXT_GOLD),
@@ -497,7 +498,7 @@ impl DialogsState {
                                         ui.add_space(40.0);
                                         ui.label(
                                             egui::RichText::new(
-                                                "Выберите файл слева или нажмите «📂 ВЫБРАТЬ ФАЙЛ С ДИСКА...».",
+                                                "Выберите файл слева или нажмите «ВЫБРАТЬ ФАЙЛ С ДИСКА...».",
                                             )
                                             .size(12.5)
                                             .color(C::TXT_DIM),

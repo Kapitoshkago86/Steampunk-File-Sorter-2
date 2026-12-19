@@ -1408,7 +1408,7 @@ pub fn draw_smoke(painter: &egui::Painter, origin: Pos2, scale: f32, state: &Loc
         let r = (246.0 - age * 18.0 + warm).min(255.0) as u8;
         let g = (246.0 - age * 14.0 + warm * 0.35).min(255.0) as u8;
         let b = (250.0 - age * 10.0).min(255.0) as u8;
-        let alpha = (p.life * 175.0).clamp(0.0, 255.0) as u8;
+        let alpha = (p.life * 58.0).clamp(0.0, 255.0) as u8;
         c.fill_radial_ellipse(p.x, p.y, p.size, p.size, &[
             (0.0, Color32::from_rgba_unmultiplied(r, g, b, alpha)),
             (0.5, Color32::from_rgba_unmultiplied(r.saturating_sub(8), g.saturating_sub(6), b.saturating_sub(4), (alpha as f32 * 0.55) as u8)),

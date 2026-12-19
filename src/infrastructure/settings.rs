@@ -13,8 +13,8 @@ pub struct WindowState {
 impl Default for WindowState {
     fn default() -> Self {
         Self {
-            width: 1440.0,
-            height: 920.0,
+            width: 1360.0,
+            height: 820.0,
         }
     }
 }
@@ -40,8 +40,8 @@ pub fn load_window_state(path: &Path) -> WindowState {
         return WindowState::default();
     };
     let mut state: WindowState = serde_json::from_str(&raw).unwrap_or_default();
-    state.width = state.width.clamp(1080.0, 3840.0);
-    state.height = state.height.clamp(720.0, 2160.0);
+    state.width = state.width.clamp(1040.0, 3840.0);
+    state.height = state.height.clamp(680.0, 2160.0);
     state
 }
 
