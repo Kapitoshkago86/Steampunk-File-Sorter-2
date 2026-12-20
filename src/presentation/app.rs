@@ -19,7 +19,7 @@ use crate::infrastructure::settings::{
 };
 use crate::infrastructure::watcher::AutopilotWatcher;
 use crate::presentation::theme::{
-    C, brass_panel, configure_steampunk_style, dark_text_edit, draw_chassis_background,
+    C, brass_panel, configure_steampunk_style, draw_chassis_background,
     draw_copper_divider, draw_section_header, draw_slotted_screw, draw_vertical_copper_pipe,
     draw_vertical_gradient, draw_victorian_corners, format_bytes,
 };
@@ -41,7 +41,9 @@ use crate::presentation::widgets::progress::{
 };
 use crate::presentation::widgets::side_pipes::{SidePipeSpec, VerticalSightPipes};
 use crate::presentation::widgets::smoke::SmokeManifold;
-use crate::presentation::widgets::steam_button::{SteamIcon, SteamStyle, steam_button_with_icon};
+use crate::presentation::widgets::steam_button::{
+    SteamIcon, SteamStyle, draw_steampunk_icon, steam_button_with_icon,
+};
 use chrono::Local;
 use eframe::egui::{self, CornerRadius, FontId, Pos2, Rect, Stroke, Vec2};
 use std::collections::HashMap;
@@ -54,6 +56,7 @@ pub struct SteampunkSorterApp {
     source_path: String,
     extra_sources: Vec<String>,
     dest_path: String,
+    custom_dest_enabled: bool,
     cached_scan_source: Option<String>,
     settings: AppSettings,
     paths: RuntimePaths,
@@ -163,7 +166,7 @@ impl SteampunkSorterApp {
             LogEntry {
                 timestamp: Local::now(),
                 level: LogLevel::Success,
-                message: "Укажите «Склад отправления» и «Архив назначения» для начала работы."
+                message: "Выберите папку в блоке «1. ОТКУДА БРАТЬ ФАЙЛЫ» (или кликните по диску справа) для начала работы."
                     .to_owned(),
             },
         ];
@@ -172,6 +175,7 @@ impl SteampunkSorterApp {
             source_path: initial_source.unwrap_or_default(),
             extra_sources: Vec::new(),
             dest_path: String::new(),
+            custom_dest_enabled: false,
             cached_scan_source: None,
             settings,
             paths,
@@ -1488,7 +1492,7 @@ impl SteampunkSorterApp {
             p.text(
                 Pos2::new(plate_rect.center().x, plate_rect.center().y + 14.0),
                 egui::Align2::CENTER_CENTER,
-                "П А Р О В А Я   А Н А Л И Т И Ч Е С К А Я   М А Ш И Н А   ·   F I L E   S O R T E R   2   v 2 . 1 . 0   ·   Я к о в л е в   А н т о н",
+                "П А Р О В А Я   А Н А Л И Т И Ч Е С К А Я   М А Ш И Н А   ·   F I L E   S O R T E R   2   v 2 . 4 . 0   ·   Я к о в л е в   А н т о н",
                 FontId::proportional(8.4),
                 C::TXT_CREAM,
             );
@@ -1702,205 +1706,339 @@ impl SteampunkSorterApp {
         }
     }
 
+    fn draw_folder_chip(
+        ui: &mut egui::Ui,
+        id_salt: &str,
+        full_w: f32,
+        path_str: &str,
+        is_error: bool,
+        enabled: bool,
+    ) -> (Rect, bool) {
+        let h = 25.0_f32;
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(full_w, h), egui::Sense::hover());
+        let p = ui.painter();
+        let border_col = if is_error { C::LED_HOT } else { C::BR_MID };
+        p.rect_filled(rect, CornerRadius::same(4), C::BG_ABYSS);
+        p.rect_stroke(
+            rect,
+            CornerRadius::same(4),
+            Stroke::new(1.0_f32, border_col),
+            egui::StrokeKind::Inside,
+        );
+
+        // Vector folder icon on the left (no emoji boxes).
+        draw_steampunk_icon(
+            p,
+            SteamIcon::Folder,
+            Pos2::new(rect.left() + 12.0, rect.center().y),
+            13.0,
+            if is_error { C::LED_HOT } else { C::BR_LIGHT },
+        );
+
+        // Compact remove `×` button on the right edge inside the chip.
+        let x_rect = Rect::from_center_size(
+            Pos2::new(rect.right() - 12.0, rect.center().y),
+            Vec2::new(18.0, 18.0),
+        );
+        let x_resp = ui.interact(
+            x_rect,
+            ui.id().with(("folder_chip_x", id_salt)),
+            if enabled {
+                egui::Sense::click()
+            } else {
+                egui::Sense::hover()
+            },
+        );
+        let x_hov = enabled && x_resp.hovered();
+        if x_hov {
+            p.rect_filled(x_rect, CornerRadius::same(3), egui::Color32::from_rgb(0x46, 0x1e, 0x12));
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let x_col = if !enabled {
+            C::TXT_DIM
+        } else if x_hov {
+            C::LED_HOT
+        } else {
+            C::TXT_PARCH
+        };
+        let xc = x_rect.center();
+        let xd = 3.8_f32;
+        p.line_segment([Pos2::new(xc.x - xd, xc.y - xd), Pos2::new(xc.x + xd, xc.y + xd)], Stroke::new(1.3_f32, x_col));
+        p.line_segment([Pos2::new(xc.x - xd, xc.y + xd), Pos2::new(xc.x + xd, xc.y - xd)], Stroke::new(1.3_f32, x_col));
+
+        // Left-truncated path text clipped cleanly between folder icon and `×`.
+        let text_left = rect.left() + 24.0;
+        let text_right = x_rect.left() - 4.0;
+        let text_w = (text_right - text_left).max(24.0);
+        let display = truncate_path_middle(path_str, (text_w / 6.2) as usize);
+        let text_clip = Rect::from_min_max(
+            Pos2::new(text_left, rect.top()),
+            Pos2::new(text_right, rect.bottom()),
+        );
+        p.with_clip_rect(text_clip).text(
+            Pos2::new(text_left, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            display,
+            FontId::monospace(10.0),
+            if is_error { C::LED_HOT } else { C::TXT_PARCH },
+        );
+
+        let _ = resp.on_hover_text(path_str);
+        let _ = x_resp.clone().on_hover_text("Убрать папку из списка (файлы на диске не удаляются)");
+        (rect, enabled && x_resp.clicked())
+    }
+
     fn draw_left_panel(&mut self, ui: &mut egui::Ui, _time_secs: f64) {
         let busy = self.is_busy();
         let full_w = (ui.available_width() - 4.0).max(150.0);
-        let has_src = !self.source_path.trim().is_empty() || !self.extra_sources.is_empty();
+        let has_primary = !self.source_path.trim().is_empty();
+        let sources_count = usize::from(has_primary) + self.extra_sources.len();
+        let has_src = sources_count > 0;
         let has_dest = !self.dest_path.trim().is_empty();
 
-        draw_section_header(ui, "1. ОТКУДА БРАТЬ ФАЙЛЫ");
-        ui.add_space(3.0);
-        let src_resp = dark_text_edit(
-            ui,
-            &mut self.source_path,
-            "Откуда брать файлы (или выберите диск справа)...",
-            C::TXT_PARCH,
-            full_w,
-        );
-        self.target_rects.insert("src_edit", src_resp.rect);
-        if src_resp.changed() {
-            self.cached_scan_source = None;
+        // Sync toggle automatically if destination path is populated externally.
+        if has_dest {
+            self.custom_dest_enabled = true;
         }
-        ui.add_space(3.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            let b_src_w = (full_w - 30.0 - 34.0 - 8.0).max(110.0);
+
+        let src_header = if sources_count == 0 {
+            "1. ОТКУДА БРАТЬ ФАЙЛЫ".to_owned()
+        } else {
+            format!("1. ОТКУДА БРАТЬ ФАЙЛЫ ({sources_count})")
+        };
+        draw_section_header(ui, &src_header);
+        ui.add_space(4.0);
+
+        if sources_count == 0 {
+            // Progressive disclosure: clean single button until the first folder is chosen.
             let b_src = steam_button_with_icon(
                 ui,
                 "ВЫБРАТЬ ПАПКУ",
                 SteamIcon::Folder,
                 SteamStyle::Brass,
-                Vec2::new(b_src_w, 28.0),
+                Vec2::new(full_w, 30.0),
                 !busy,
             )
             .on_hover_text(
-                "Выбрать папку с неразобранными файлами (Ctrl+O).\n• Можно также выбрать целый диск в списке справа или просто перетащить папку мышкой в окно.\n• Ничего не изменяет и не удаляет до запуска сортировки.",
+                "Выбрать папку с неразобранными файлами (Ctrl+O).\n• Можно также выбрать целый диск в списке справа или перетащить папку мышкой прямо в окно.\n• Ничего не изменяет и не удаляет до запуска сортировки.",
             );
             self.target_rects.insert("btn_src", b_src.rect);
+            self.target_rects.insert("src_edit", b_src.rect);
+            self.target_rects.insert("btn_src_add", b_src.rect);
             if b_src.clicked()
                 && let Some(p) = rfd::FileDialog::new().pick_folder()
             {
                 self.source_path = p.to_string_lossy().into_owned();
                 self.cached_scan_source = None;
             }
-            let b_add = steam_button_with_icon(
-                ui,
-                "",
-                SteamIcon::Plus,
-                SteamStyle::Teal,
-                Vec2::new(30.0, 28.0),
-                !busy,
-            )
-            .on_hover_text(
-                "Добавить ещё одну папку в общий разбор.\n• Полезно, если нужно объединить фото и видео с разных дисков или флешек в один архив и сразу убрать дубликаты между ними.",
+            ui.add_space(2.0);
+            ui.label(
+                egui::RichText::new("Перетащите папку сюда или выберите диск справа")
+                    .size(9.5)
+                    .color(C::TXT_DIM),
             );
-            self.target_rects.insert("btn_src_add", b_add.rect);
-            if b_add.clicked()
-                && let Some(p) = rfd::FileDialog::new().pick_folder()
-            {
-                let s = p.to_string_lossy().into_owned();
-                if self.source_path.trim().is_empty() {
-                    self.source_path = s;
-                    self.cached_scan_source = None;
-                } else if s != self.source_path && !self.extra_sources.contains(&s) {
-                    self.extra_sources.push(s);
-                    self.cached_scan_source = None;
-                }
+        } else {
+            // Show removable folder chips for primary and extra sources.
+            let mut remove_primary = false;
+            if has_primary {
+                let path_copy = self.source_path.clone();
+                let (chip_r, clicked_x) =
+                    Self::draw_folder_chip(ui, "src_primary", full_w, &path_copy, false, !busy);
+                self.target_rects.insert("src_edit", chip_r);
+                remove_primary = clicked_x;
+                ui.add_space(3.0);
             }
-            let b_sclr = steam_button_with_icon(
-                ui,
-                "",
-                SteamIcon::Stop,
-                SteamStyle::Dark,
-                Vec2::new(34.0, 28.0),
-                !busy && has_src,
-            )
-            .on_hover_text(
-                "Очистить выбранные папки-источники.\n• Сами файлы на диске останутся нетронутыми — очищается только поле выбора.",
-            );
-            self.target_rects.insert("btn_src_clear", b_sclr.rect);
-            if b_sclr.clicked() {
-                self.source_path.clear();
-                self.extra_sources.clear();
-                self.cached_scan_source = None;
-                self.drive_picker_open = false;
-                self.result = SortResult::default();
-                self.scan_progress = 0.0;
-                self.verify_progress = 0.0;
-                self.dedup_progress = 0.0;
-                self.sort_progress = 0.0;
-                self.scan_sublabel.clear();
-                self.verify_sublabel.clear();
-                self.dedup_sublabel.clear();
-                self.sort_sublabel.clear();
-                self.stage = PipelineStage::Idle;
-                self.active_op_kind = None;
-                self.locomotive.reset();
-            }
-        });
-        if !self.extra_sources.is_empty() {
-            let mut remove_idx = None;
+            let mut remove_extra_idx = None;
             for (idx, path_str) in self.extra_sources.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new(format!("+ {path_str}"))
-                            .monospace()
-                            .size(9.0)
-                            .color(C::LED_TEAL),
-                    );
-                    if !busy && ui.small_button("×").clicked() {
-                        remove_idx = Some(idx);
-                    }
-                });
+                let chip_id = format!("src_extra_{idx}");
+                let (_, clicked_x) =
+                    Self::draw_folder_chip(ui, &chip_id, full_w, path_str, false, !busy);
+                if clicked_x {
+                    remove_extra_idx = Some(idx);
+                }
+                ui.add_space(3.0);
             }
-            if let Some(i) = remove_idx {
+            if let Some(i) = remove_extra_idx {
                 self.extra_sources.remove(i);
                 self.cached_scan_source = None;
             }
+            if remove_primary {
+                if !self.extra_sources.is_empty() {
+                    self.source_path = self.extra_sources.remove(0);
+                    self.cached_scan_source = None;
+                } else {
+                    self.source_path.clear();
+                    self.extra_sources.clear();
+                    self.cached_scan_source = None;
+                    self.drive_picker_open = false;
+                    self.result = SortResult::default();
+                    self.scan_progress = 0.0;
+                    self.verify_progress = 0.0;
+                    self.dedup_progress = 0.0;
+                    self.sort_progress = 0.0;
+                    self.scan_sublabel.clear();
+                    self.verify_sublabel.clear();
+                    self.dedup_sublabel.clear();
+                    self.sort_sublabel.clear();
+                    self.stage = PipelineStage::Idle;
+                    self.active_op_kind = None;
+                    self.locomotive.reset();
+                }
+            }
+
+            ui.add_space(1.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let half_w = ((full_w - 4.0) / 2.0).max(80.0);
+                let b_src = steam_button_with_icon(
+                    ui,
+                    "ВЫБРАТЬ ДРУГУЮ",
+                    SteamIcon::Folder,
+                    SteamStyle::Brass,
+                    Vec2::new(half_w, 27.0),
+                    !busy,
+                )
+                .on_hover_text(
+                    "Заменить основную папку на другую (Ctrl+O).\n• Сами файлы на диске останутся нетронутыми.",
+                );
+                self.target_rects.insert("btn_src", b_src.rect);
+                if b_src.clicked()
+                    && let Some(p) = rfd::FileDialog::new().pick_folder()
+                {
+                    self.source_path = p.to_string_lossy().into_owned();
+                    self.cached_scan_source = None;
+                }
+                let b_add = steam_button_with_icon(
+                    ui,
+                    "ДОБАВИТЬ ЕЩЁ",
+                    SteamIcon::Plus,
+                    SteamStyle::Teal,
+                    Vec2::new(half_w, 27.0),
+                    !busy,
+                )
+                .on_hover_text(
+                    "Добавить ещё одну папку в общий разбор.\n• Объединяет фото и видео с разных дисков или флешек в один архив и отсеивает дубликаты между ними.",
+                );
+                self.target_rects.insert("btn_src_add", b_add.rect);
+                if b_add.clicked()
+                    && let Some(p) = rfd::FileDialog::new().pick_folder()
+                {
+                    let s = p.to_string_lossy().into_owned();
+                    if self.source_path.trim().is_empty() {
+                        self.source_path = s;
+                        self.cached_scan_source = None;
+                    } else if s != self.source_path && !self.extra_sources.contains(&s) {
+                        self.extra_sources.push(s);
+                        self.cached_scan_source = None;
+                    }
+                }
+            });
         }
 
         let invalid_nesting = self.has_forbidden_nesting();
         draw_copper_divider(ui);
         draw_section_header(ui, "2. КУДА СКЛАДЫВАТЬ");
-        ui.add_space(4.0);
-        let dest_resp = dark_text_edit(
-            ui,
-            &mut self.dest_path,
-            "Куда раскладывать (пусто = авто)...",
-            if invalid_nesting { C::LED_HOT } else { C::TXT_PARCH },
-            full_w,
+        ui.add_space(3.0);
+
+        // Clear radio toggle: Auto next to source vs custom folder.
+        let r_auto = ui.add_enabled(
+            !busy,
+            egui::RadioButton::new(!self.custom_dest_enabled, "Авто (рядом с исходником)"),
         );
-        self.target_rects.insert("dest_edit", dest_resp.rect);
-        if invalid_nesting {
-            ui.label(
-                egui::RichText::new("Запрещён системный каталог Windows!")
-                    .size(9.0)
-                    .color(C::LED_HOT),
-            );
+        if r_auto.clicked() {
+            self.custom_dest_enabled = false;
+            self.dest_path.clear();
         }
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            let b_dest_w = (full_w - 36.0 - 36.0 - 8.0).max(110.0);
-            let b_dest = steam_button_with_icon(
-                ui,
-                "ВЫБРАТЬ ПАПКУ",
-                SteamIcon::FolderOut,
-                SteamStyle::Dark,
-                Vec2::new(b_dest_w, 28.0),
-                !busy,
-            )
-            .on_hover_text(
-                "Выбрать папку, куда будут красиво разложены все отсортированные файлы по годам, месяцам и категориям.\n• Если оставить поле пустым — программа сама создаст рядом папку «Отсортированные файлы» с текущей датой.",
-            );
-            self.target_rects.insert("btn_dest", b_dest.rect);
-            if b_dest.clicked()
-                && let Some(p) = rfd::FileDialog::new().pick_folder()
-            {
-                self.dest_path = p.to_string_lossy().into_owned();
-            }
-            let b_dopen = steam_button_with_icon(
-                ui,
-                "",
-                SteamIcon::FolderOpen,
-                SteamStyle::Dark,
-                Vec2::new(36.0, 28.0),
-                has_dest,
-            )
-            .on_hover_text(
-                "Открыть выбранную папку назначения в Проводнике Windows, чтобы сразу посмотреть уже разложенные файлы.",
-            );
-            self.target_rects.insert("btn_dest_open", b_dopen.rect);
-            if b_dopen.clicked() {
-                let target = self.dest_path.trim().to_owned();
-                if !std::path::Path::new(&target).exists() {
-                    self.push_log(
-                        LogLevel::Warning,
-                        format!("Папка назначения ещё не создана: {target}"),
-                    );
-                } else if let Err(err) = std::process::Command::new("explorer").arg(&target).spawn() {
-                    self.push_log(
-                        LogLevel::Warning,
-                        format!("Не удалось открыть проводник: {err}"),
-                    );
+        let r_custom = ui.add_enabled(
+            !busy,
+            egui::RadioButton::new(self.custom_dest_enabled, "В свою папку:"),
+        );
+        if r_custom.clicked() {
+            self.custom_dest_enabled = true;
+        }
+        self.target_rects.insert("dest_edit", r_custom.rect);
+
+        if self.custom_dest_enabled {
+            ui.add_space(3.0);
+            if has_dest {
+                let dst_copy = self.dest_path.clone();
+                let (chip_r, clicked_x) = Self::draw_folder_chip(
+                    ui,
+                    "dst_chip",
+                    full_w,
+                    &dst_copy,
+                    invalid_nesting,
+                    !busy,
+                );
+                self.target_rects.insert("dest_edit", chip_r);
+                if clicked_x {
+                    self.dest_path.clear();
+                    self.custom_dest_enabled = false;
                 }
+                ui.add_space(3.0);
             }
-            let b_dclr = steam_button_with_icon(
-                ui,
-                "",
-                SteamIcon::Stop,
-                SteamStyle::Dark,
-                Vec2::new(36.0, 28.0),
-                !busy && has_dest,
-            )
-            .on_hover_text(
-                "Очистить путь к папке назначения.\n• Поле станет пустым, и программа создаст новую папку с датой автоматически. Сами файлы на диске не удаляются.",
-            );
-            self.target_rects.insert("btn_dest_clear", b_dclr.rect);
-            if b_dclr.clicked() {
-                self.dest_path.clear();
+            if invalid_nesting {
+                ui.label(
+                    egui::RichText::new("Запрещён системный каталог Windows!")
+                        .size(9.5)
+                        .color(C::LED_HOT),
+                );
+                ui.add_space(2.0);
             }
-        });
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let half_w = ((full_w - 4.0) / 2.0).max(80.0);
+                let b_dest = steam_button_with_icon(
+                    ui,
+                    "ВЫБРАТЬ",
+                    SteamIcon::FolderOut,
+                    SteamStyle::Brass,
+                    Vec2::new(half_w, 27.0),
+                    !busy,
+                )
+                .on_hover_text(
+                    "Выбрать папку, куда будут разложены отсортированные файлы по годам, месяцам и категориям.",
+                );
+                self.target_rects.insert("btn_dest", b_dest.rect);
+                if b_dest.clicked()
+                    && let Some(p) = rfd::FileDialog::new().pick_folder()
+                {
+                    self.dest_path = p.to_string_lossy().into_owned();
+                    self.custom_dest_enabled = true;
+                }
+                let b_dopen = steam_button_with_icon(
+                    ui,
+                    "ОТКРЫТЬ",
+                    SteamIcon::FolderOpen,
+                    SteamStyle::Teal,
+                    Vec2::new(half_w, 27.0),
+                    has_dest,
+                )
+                .on_hover_text(
+                    "Открыть выбранную папку назначения в Проводнике Windows.",
+                );
+                self.target_rects.insert("btn_dest_open", b_dopen.rect);
+                if b_dopen.clicked() {
+                    let target = self.dest_path.trim().to_owned();
+                    if !std::path::Path::new(&target).exists() {
+                        self.push_log(
+                            LogLevel::Warning,
+                            format!("Папка назначения ещё не создана: {target}"),
+                        );
+                    } else if let Err(err) =
+                        std::process::Command::new("explorer").arg(&target).spawn()
+                    {
+                        self.push_log(
+                            LogLevel::Warning,
+                            format!("Не удалось открыть проводник: {err}"),
+                        );
+                    }
+                }
+            });
+        } else {
+            self.target_rects.insert("btn_dest", r_auto.rect);
+            self.target_rects.insert("btn_dest_open", r_custom.rect);
+        }
 
         draw_copper_divider(ui);
         draw_section_header(ui, "3. ИНСТРУМЕНТЫ И НАСТРОЙКИ");
@@ -3111,15 +3249,21 @@ impl eframe::App for SteampunkSorterApp {
         } else {
             &self.target_rects
         };
-        self.gnome.show(
+        let animations_enabled = self.settings.enable_animations;
+        let gnome_settings_changed = self.gnome.show(
             ctx,
             &gnome_ctx,
+            &self.hw,
+            &mut self.settings,
             self.center_panel_rect,
             self.bottom_panel_rect,
             gnome_rects,
-            self.settings.enable_animations,
+            animations_enabled,
             dt,
         );
+        if gnome_settings_changed {
+            let _ = save_settings_atomic(&self.paths.settings_path, &self.settings);
+        }
 
         // Modal Dialogs
         let dest_dir = PathBuf::from(self.dest_path.trim());
@@ -3339,6 +3483,20 @@ fn detect_resize_direction(screen: Rect, pos: Pos2) -> Option<egui::viewport::Re
     } else {
         None
     }
+}
+
+/// Truncates a long filesystem path cleanly while keeping the drive prefix and final folder visible.
+fn truncate_path_middle(path: &str, max_chars: usize) -> String {
+    let max_chars = max_chars.max(12);
+    let chars: Vec<char> = path.chars().collect();
+    if chars.len() <= max_chars {
+        return path.to_owned();
+    }
+    let keep_head = 6.min(max_chars / 3);
+    let keep_tail = max_chars.saturating_sub(keep_head + 3);
+    let head: String = chars[..keep_head].iter().collect();
+    let tail: String = chars[chars.len().saturating_sub(keep_tail)..].iter().collect();
+    format!("{head}...{tail}")
 }
 
 #[cfg(test)]

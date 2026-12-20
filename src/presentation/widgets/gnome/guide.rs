@@ -744,7 +744,7 @@ pub fn compute_contextual_advice(ctx: &GnomeContext<'_>) -> GnomeAdvice {
         return GnomeAdvice {
             mood: GnomeMood::Guide,
             title: "Привет, командир!".to_owned(),
-            text: "Я твой гном-машинист. Укажи Склад отправления кнопкой «КАРТОТЕКА» или выбери целый «ТОМ» слева!".to_owned(),
+            text: "Я твой гном-машинист. Выбери папку в «1. ОТКУДА БРАТЬ ФАЙЛЫ» или кликни по любому диску справа!".to_owned(),
             targets: &["btn_src", "btn_src_drive"],
         };
     }

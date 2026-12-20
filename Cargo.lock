@@ -4400,7 +4400,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "steampunk_file_sorter_2"
-version = "2.1.0"
+version = "2.4.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -4434,6 +4434,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "trash",
+ "ureq",
  "winresource",
  "xxhash-rust",
  "zip 2.6.1",

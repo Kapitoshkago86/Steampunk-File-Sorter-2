@@ -219,6 +219,15 @@ impl DuplicateDeleteMode {
     }
 }
 
+/// Operating mode for the Steampunk Gnome assistant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum GnomeAiMode {
+    #[default]
+    Offline,
+    LocalAi,
+}
+
 /// Complete application settings matching `config/settings.json` from Version 1.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -280,6 +289,9 @@ pub struct AppSettings {
     pub duplicate_delete_mode: DuplicateDeleteMode,
     pub confirm_before_exit: bool,
     pub fast_direct_move: bool,
+    pub gnome_ai_mode: GnomeAiMode,
+    pub gnome_ai_endpoint: String,
+    pub gnome_ai_model: String,
 }
 
 impl Default for AppSettings {
@@ -342,6 +354,9 @@ impl Default for AppSettings {
             duplicate_delete_mode: DuplicateDeleteMode::QuarantineFallback,
             confirm_before_exit: true,
             fast_direct_move: false,
+            gnome_ai_mode: GnomeAiMode::Offline,
+            gnome_ai_endpoint: "http://127.0.0.1:11434".to_owned(),
+            gnome_ai_model: String::new(),
         }
     }
 }

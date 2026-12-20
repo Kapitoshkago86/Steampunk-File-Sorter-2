@@ -6,6 +6,7 @@ pub mod hardware;
 pub mod hasher;
 pub mod inspector;
 pub mod lan_transfer;
+pub mod local_ai;
 pub mod metadata;
 pub mod report;
 pub mod settings;

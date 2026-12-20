@@ -1,9 +1,15 @@
+pub mod ai_bridge;
 pub mod guide;
 pub mod spotlight;
 
+use crate::domain::entities::{AppSettings, GnomeAiMode, HardwareInfo};
+use crate::infrastructure::local_ai::{
+    GnomeLiveSnapshot, build_offline_hardware_advice,
+};
 use crate::presentation::theme::{
     C, dark_text_edit, draw_slotted_screw, draw_victorian_corners,
 };
+use ai_bridge::GnomeAiBridge;
 use eframe::egui::{
     self, Color32, CornerRadius, FontId, Mesh, Order, Pos2, Rect, Shape, Stroke, TextureHandle, Vec2,
     epaint::Vertex,
@@ -15,25 +21,25 @@ use guide::{
 use spotlight::SpotlightOverlay;
 use std::collections::HashMap;
 use std::f32::consts::PI;
+use std::time::Duration;
 
 const GNOME_PNG_BYTES: &[u8] = include_bytes!("../../../../assets/gnome_assistant.png");
+const GNOME_3D_IDLE_BYTES: &[u8] = include_bytes!("../../../../assets/gnome_3d_idle.png");
+const GNOME_3D_WORK_BYTES: &[u8] = include_bytes!("../../../../assets/gnome_3d_working.png");
+const SHEET_COLS: usize = 6;
+const SHEET_ROWS: usize = 4;
+const SHEET_FRAMES: usize = SHEET_COLS * SHEET_ROWS;
 const FULL_SIZE: Vec2 = Vec2::new(116.0, 126.0);
+const FULL_3D_SIZE: Vec2 = Vec2::new(158.0, 162.0);
 const MINI_SIZE: Vec2 = Vec2::new(48.0, 48.0);
 const BUBBLE_WIDTH: f32 = 580.0;
-
-#[derive(Debug, Clone)]
-struct GnomeSpark {
-    x: f32,
-    y: f32,
-    vy: f32,
-    life: f32,
-}
 
 /// Interactive Steampunk Gnome Engineer (`gnome_assistant.py` + `gnome_bubble.py` + `gnome_spotlight.py` 1:1).
 pub struct GnomeAssistant {
     pub hidden: bool,
     pub minimized: bool,
     pub hover_tips_enabled: bool,
+    pub use_3d_animated: bool,
     pub bubble_visible: bool,
     pub was_hidden_bubble: bool,
     pub spotlight: SpotlightOverlay,
@@ -44,20 +50,29 @@ pub struct GnomeAssistant {
     tour_index: isize,
     cycle_index: isize,
     question_input: String,
+    last_question: String,
+    body_rev: u64,
     last_error: String,
     last_state_sig: String,
 
     active_hover_key: Option<&'static str>,
     restore_countdown: f32,
     bubble_height_est: f32,
+    last_bubble_rect: Option<Rect>,
 
     phase: f32,
     click_bounce: f32,
-    sparks: Vec<GnomeSpark>,
-    rng_seed: u64,
+    hover_anim: f32,
+    excited_timer: f32,
+    cursor_lean: f32,
+    is_dragging: bool,
     texture: Option<TextureHandle>,
+    sheet_idle_tex: Option<TextureHandle>,
+    sheet_work_tex: Option<TextureHandle>,
     tex_size: Vec2,
+    anim_time: f32,
     drag_offset: Vec2,
+    ai: GnomeAiBridge,
 }
 
 impl Default for GnomeAssistant {
@@ -81,6 +96,7 @@ impl Default for GnomeAssistant {
             hidden: false,
             minimized: false,
             hover_tips_enabled: true,
+            use_3d_animated: true,
             bubble_visible: true,
             was_hidden_bubble: false,
             spotlight,
@@ -90,36 +106,32 @@ impl Default for GnomeAssistant {
             tour_index: -1,
             cycle_index: -1,
             question_input: String::new(),
+            last_question: String::new(),
+            body_rev: 0,
             last_error: String::new(),
             last_state_sig: String::new(),
             active_hover_key: None,
             restore_countdown: 0.0,
             bubble_height_est: 170.0,
+            last_bubble_rect: None,
             phase: 0.0,
             click_bounce: 0.0,
-            sparks: Vec::with_capacity(8),
-            rng_seed: 0x427_0abc_def1,
+            hover_anim: 0.0,
+            excited_timer: 0.0,
+            cursor_lean: 0.0,
+            is_dragging: false,
             texture: None,
+            sheet_idle_tex: None,
+            sheet_work_tex: None,
             tex_size: FULL_SIZE,
+            anim_time: 0.0,
             drag_offset: Vec2::ZERO,
+            ai: GnomeAiBridge::default(),
         }
     }
 }
 
 impl GnomeAssistant {
-    fn next_rand(&mut self) -> f32 {
-        let mut x = self.rng_seed;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.rng_seed = x;
-        ((x >> 40) as f32) / 16_777_215.0
-    }
-
-    fn rand_range(&mut self, lo: f32, hi: f32) -> f32 {
-        lo + self.next_rand() * (hi - lo)
-    }
-
     fn ensure_texture(&mut self, ctx: &egui::Context) -> Option<&TextureHandle> {
         if self.texture.is_none()
             && let Ok(img) = image::load_from_memory(GNOME_PNG_BYTES)
@@ -135,6 +147,33 @@ impl GnomeAssistant {
             ));
         }
         self.texture.as_ref()
+    }
+
+    fn ensure_3d_sheets(&mut self, ctx: &egui::Context) {
+        if self.sheet_idle_tex.is_none()
+            && let Ok(img) = image::load_from_memory(GNOME_3D_IDLE_BYTES)
+        {
+            let rgba = img.to_rgba8();
+            let size = [rgba.width() as usize, rgba.height() as usize];
+            let color_img = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+            self.sheet_idle_tex = Some(ctx.load_texture(
+                "gnome_3d_idle_sheet",
+                color_img,
+                egui::TextureOptions::LINEAR,
+            ));
+        }
+        if self.sheet_work_tex.is_none()
+            && let Ok(img) = image::load_from_memory(GNOME_3D_WORK_BYTES)
+        {
+            let rgba = img.to_rgba8();
+            let size = [rgba.width() as usize, rgba.height() as usize];
+            let color_img = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+            self.sheet_work_tex = Some(ctx.load_texture(
+                "gnome_3d_work_sheet",
+                color_img,
+                egui::TextureOptions::LINEAR,
+            ));
+        }
     }
 
     /// Returns the loaded gnome portrait texture ID for toolbar/header icon buttons.
@@ -153,7 +192,12 @@ impl GnomeAssistant {
 
     #[must_use]
     pub fn has_pending_timers(&self, animations_enabled: bool) -> bool {
-        !self.hidden && (self.restore_countdown > 0.0 || self.click_bounce > 0.01 || animations_enabled)
+        !self.hidden
+            && (self.restore_countdown > 0.0
+                || self.click_bounce > 0.01
+                || self.excited_timer > 0.01
+                || self.ai.is_busy()
+                || animations_enabled)
     }
 
     pub fn notify_error(&mut self, msg: &str, gnome_ctx: &GnomeContext<'_>) {
@@ -187,6 +231,9 @@ impl GnomeAssistant {
     fn apply_advice(&mut self, advice: GnomeAdvice, force_show: bool) {
         self.mood = advice.mood;
         let should_show = force_show || !self.was_hidden_bubble;
+        if self.title != advice.title || self.text != advice.text {
+            self.body_rev = self.body_rev.wrapping_add(1);
+        }
         self.title = advice.title;
         self.text = advice.text;
 
@@ -255,7 +302,13 @@ impl GnomeAssistant {
 
     fn on_gnome_clicked(&mut self, ctx_state: &GnomeContext<'_>) {
         self.click_bounce = 1.0;
+        self.excited_timer = 1.6;
         self.restore_countdown = 0.0;
+        if self.ai.thinking {
+            return;
+        }
+        self.ai.pinned_reply = false;
+        self.last_question.clear();
         if self.minimized {
             self.minimized = false;
         }
@@ -292,13 +345,27 @@ impl GnomeAssistant {
         ctx_state: &GnomeContext<'_>,
         dt: f32,
     ) {
-        if !self.hover_tips_enabled || self.minimized || self.tour_index >= 0 || self.was_hidden_bubble {
+        if !self.hover_tips_enabled
+            || self.minimized
+            || self.tour_index >= 0
+            || self.was_hidden_bubble
+            || self.ai.is_busy()
+            || self.ai.pinned_reply
+        {
             self.active_hover_key = None;
             self.restore_countdown = 0.0;
             return;
         }
 
         let pointer_pos = ctx.pointer_latest_pos();
+        if self.bubble_visible
+            && !self.minimized
+            && let (Some(pos), Some(bubble_rect)) = (pointer_pos, self.last_bubble_rect)
+            && bubble_rect.expand(12.0).contains(pos)
+        {
+            self.restore_countdown = 0.0;
+            return;
+        }
         let hovered_key = pointer_pos.and_then(|pos| {
             // Find smallest-area registered widget rect containing pointer so nested items win over containers
             target_rects
@@ -349,13 +416,68 @@ impl GnomeAssistant {
         &mut self,
         ctx: &egui::Context,
         ctx_state: &GnomeContext<'_>,
+        hw: &HardwareInfo,
+        settings: &mut AppSettings,
         center_rect: Rect,
         bottom_rect: Rect,
         target_rects: &HashMap<&'static str, Rect>,
         animations_enabled: bool,
         dt: f32,
-    ) {
+    ) -> bool {
         let dt = dt.clamp(0.002, 0.1);
+        let mut settings_changed = false;
+
+        // Poll background local-AI discovery / replies without blocking UI
+        let (_disc_done, reply_opt) = self.ai.poll();
+        if let Some(outcome) = reply_opt {
+            self.click_bounce = 0.9;
+            self.excited_timer = 2.0;
+            if !outcome.user_prompt.trim().is_empty() {
+                self.last_question = outcome.user_prompt.trim().to_owned();
+            }
+            match outcome.result {
+                Ok(answer) => {
+                    self.apply_advice(
+                        GnomeAdvice {
+                            mood: GnomeMood::Success,
+                            title: outcome.title,
+                            text: answer,
+                            targets: &[],
+                        },
+                        true,
+                    );
+                }
+                Err(err) => {
+                    self.apply_advice(
+                        GnomeAdvice {
+                            mood: GnomeMood::Error,
+                            title: "Локальная нейросеть не ответила".to_owned(),
+                            text: format!(
+                                "{err}\n\nПроверь, что сервер (например Ollama) запущен, или переключи гнома в режим «Советы»."
+                            ),
+                            targets: &[],
+                        },
+                        true,
+                    );
+                }
+            }
+        }
+
+        if settings.gnome_ai_mode == GnomeAiMode::LocalAi
+            && !self.ai.discovery_done
+            && !self.ai.discovering
+        {
+            self.ai.trigger_discovery(settings.gnome_ai_endpoint.clone());
+        }
+
+        if self.ai.is_busy() {
+            ctx.request_repaint_after(Duration::from_millis(33));
+            if self.ai.thinking {
+                self.mood = GnomeMood::Working;
+            }
+        } else if animations_enabled && self.use_3d_animated && !self.hidden && !self.minimized {
+            ctx.request_repaint_after(Duration::from_millis(33));
+        }
 
         // Auto-sync when window contextual signature changes
         let sig = format!(
@@ -373,51 +495,36 @@ impl GnomeAssistant {
         );
         if sig != self.last_state_sig {
             self.last_state_sig = sig;
-            if self.active_hover_key.is_none() {
+            if self.active_hover_key.is_none() && !self.ai.is_busy() && !self.ai.pinned_reply {
                 self.sync_contextual(ctx_state, false);
             }
         }
 
-        // Hover tips across all 54 registered UI elements
+        // Hover tips across all registered UI elements
         self.update_hover_tips(ctx, target_rects, ctx_state, dt);
 
         if self.hidden {
-            return;
+            self.last_bubble_rect = None;
+            return settings_changed;
         }
 
-        // Update idle / working / success animation
+        // Update smooth calm idle / working animation (zero competing 2D jitter or yellow circle dots)
         if animations_enabled {
-            let speed = match self.mood {
-                GnomeMood::Working => 3.2,
-                GnomeMood::Success => 2.4,
-                _ => 1.5,
-            };
+            self.excited_timer = (self.excited_timer - dt).max(0.0);
+            let working = self.ai.thinking
+                || self.excited_timer > 0.0
+                || matches!(self.mood, GnomeMood::Working | GnomeMood::Success);
+            let speed = if working { 1.6 } else { 1.0 };
             self.phase = (self.phase + dt * speed).rem_euclid(PI * 20.0);
-            self.click_bounce = (self.click_bounce - dt * 3.5).max(0.0);
-
-            if matches!(self.mood, GnomeMood::Working | GnomeMood::Success)
-                && !self.minimized
-                && self.sparks.len() < 7
-                && self.next_rand() < 0.22
-            {
-                let x = self.rand_range(22.0, 92.0);
-                let y = self.rand_range(20.0, 48.0);
-                let vy = self.rand_range(-24.0, -12.0);
-                self.sparks.push(GnomeSpark { x, y, vy, life: 1.0 });
-            }
-            self.sparks.retain_mut(|sp| {
-                sp.life -= dt * 1.15;
-                if sp.life > 0.0 {
-                    sp.x += (sp.life * 8.0).sin() * 8.0 * dt;
-                    sp.y += sp.vy * dt;
-                    true
-                } else {
-                    false
-                }
-            });
+            // 24 smooth frames per loop: 9.0 FPS = 2.67s calm breathing, 12.0 FPS = 2.0s confident work
+            let anim_fps = if working { 12.0 } else { 9.0 };
+            self.anim_time = (self.anim_time + dt * anim_fps).rem_euclid(SHEET_FRAMES as f32);
+            self.click_bounce = (self.click_bounce - dt * 2.6).max(0.0);
         } else {
             self.click_bounce = 0.0;
-            self.sparks.clear();
+            self.hover_anim = 0.0;
+            self.excited_timer = 0.0;
+            self.cursor_lean = 0.0;
         }
 
         // 1. Spotlight layer (click-through beneath bubble & gnome)
@@ -425,7 +532,16 @@ impl GnomeAssistant {
 
         // Compute Gnome position (`center.bottomRight - gw - 6`, `bottom.top - gh + 4`)
         let screen = ctx.screen_rect();
-        let g_size = if self.minimized { MINI_SIZE } else { FULL_SIZE };
+        if screen.width() < 200.0 || screen.height() < 150.0 {
+            return settings_changed;
+        }
+        let g_size = if self.minimized {
+            MINI_SIZE
+        } else if self.use_3d_animated {
+            FULL_3D_SIZE
+        } else {
+            FULL_SIZE
+        };
         let mut gx = if center_rect.is_positive() {
             center_rect.right() - g_size.x - 6.0
         } else {
@@ -440,30 +556,77 @@ impl GnomeAssistant {
         let base_gy = gy;
         gx = (base_gx + self.drag_offset.x).clamp(8.0, (screen.width() - g_size.x - 8.0).max(8.0));
         gy = (base_gy + self.drag_offset.y).clamp(8.0, (screen.height() - g_size.y - 8.0).max(8.0));
-        self.drag_offset = Vec2::new(gx - base_gx, gy - base_gy);
         let gnome_rect = Rect::from_min_size(Pos2::new(gx, gy), g_size);
 
-        // 2. Parchment speech bubble (`gnome_bubble.py` 1:1)
+        // Subtle, calm lean toward nearby mouse cursor (max ±2.2 deg, slow damped easing)
+        if animations_enabled && !self.minimized {
+            let target_lean = ctx
+                .pointer_latest_pos()
+                .map(|p| {
+                    let dx = p.x - gnome_rect.center().x;
+                    let dy = p.y - gnome_rect.center().y;
+                    let dist = dx.hypot(dy);
+                    if dist < 380.0 {
+                        let proximity = 1.0 - (dist / 380.0);
+                        (dx / 260.0).clamp(-1.0, 1.0) * 0.038 * (0.30 + 0.70 * proximity)
+                    } else {
+                        0.0
+                    }
+                })
+                .unwrap_or(0.0);
+            let alpha = (dt * 4.5).min(1.0);
+            self.cursor_lean += (target_lean - self.cursor_lean) * alpha;
+        }
+        self.draw_gnome_avatar(ctx, gnome_rect, ctx_state, settings, &mut settings_changed, animations_enabled, dt);
+
+        // 3. Parchment speech bubble positioned strictly above the Gnome avatar hitbox
         if self.bubble_visible && !self.minimized {
             let bw = BUBBLE_WIDTH;
             let bh = self.bubble_height_est;
             let bx = (gnome_rect.left() - bw + g_size.x * 0.45)
                 .clamp(10.0, (screen.width() - bw - 10.0).max(10.0));
-            let by = (gnome_rect.top() - bh + 18.0)
+            let by = (gnome_rect.top() - bh - 4.0)
                 .clamp(10.0, (screen.height() - bh - 12.0).max(10.0));
-            self.draw_speech_bubble(ctx, Pos2::new(bx, by), ctx_state);
+            self.draw_speech_bubble(ctx, Pos2::new(bx, by), ctx_state, hw, settings, &mut settings_changed);
+        } else {
+            self.last_bubble_rect = None;
         }
-
-        // 3. Gnome avatar (top-most layer)
-        self.draw_gnome_avatar(ctx, gnome_rect, ctx_state, animations_enabled);
+        settings_changed
     }
 
-    fn draw_speech_bubble(&mut self, ctx: &egui::Context, pos: Pos2, ctx_state: &GnomeContext<'_>) {
+    fn snapshot_context(ctx_state: &GnomeContext<'_>) -> GnomeLiveSnapshot {
+        GnomeLiveSnapshot {
+            src_path: ctx_state.src_path.to_owned(),
+            dest_path: ctx_state.dest_path.to_owned(),
+            dest_valid: ctx_state.dest_valid,
+            has_scan: ctx_state.has_scan,
+            scan_count: ctx_state.scan_count,
+            operation_active: ctx_state.operation_active,
+            paused: ctx_state.paused,
+            current_mode: ctx_state.current_mode.map(str::to_owned),
+            sort_completed: ctx_state.sort_completed,
+            last_error: ctx_state.last_error.to_owned(),
+        }
+    }
+
+    fn draw_speech_bubble(
+        &mut self,
+        ctx: &egui::Context,
+        pos: Pos2,
+        ctx_state: &GnomeContext<'_>,
+        hw: &HardwareInfo,
+        settings: &mut AppSettings,
+        settings_changed: &mut bool,
+    ) {
         let accent = mood_color(self.mood);
         let tail_h = 9.0_f32;
         let mut close_clicked = false;
         let mut ask_submitted = false;
         let mut next_tip_clicked = false;
+        let mut analyze_pc_clicked = false;
+        let mut reset_chat_clicked = false;
+        let mut mode_switch_to: Option<GnomeAiMode> = None;
+        let mut refresh_models_clicked = false;
 
         let border_col = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 210);
         let resp = egui::Area::new(egui::Id::new("gnome_speech_bubble_area"))
@@ -549,11 +712,104 @@ impl GnomeAssistant {
                             });
                         });
 
-                        // Body text (large, readable lecture with scroll safety)
+                        // Mode bar: Offline tips vs Local AI model selector
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 5.0;
+                            let is_ai = settings.gnome_ai_mode == GnomeAiMode::LocalAi;
+                            if draw_mode_pill_btn(ui, "Советы", !is_ai, 66.0)
+                                .on_hover_text("Встроенные быстрые подсказки и оффлайн-анализ ПК (без нейросети)")
+                                .clicked()
+                                && is_ai
+                            {
+                                mode_switch_to = Some(GnomeAiMode::Offline);
+                            }
+                            if draw_mode_pill_btn(ui, "ИИ", is_ai, 44.0)
+                                .on_hover_text("Подключить гнома к локальной нейросети на ПК (Ollama / LM Studio / llama-server)")
+                                .clicked()
+                                && !is_ai
+                            {
+                                mode_switch_to = Some(GnomeAiMode::LocalAi);
+                            }
+
+                            if is_ai {
+                                let active_key = self
+                                    .ai
+                                    .active_model(&settings.gnome_ai_model, &settings.gnome_ai_endpoint)
+                                    .map(|m| (m.endpoint.clone(), m.model_id.clone()));
+                                let selected_label = self
+                                    .ai
+                                    .active_model(&settings.gnome_ai_model, &settings.gnome_ai_endpoint)
+                                    .map(|m| m.display_label())
+                                    .unwrap_or_else(|| {
+                                        if self.ai.discovering {
+                                            "Поиск моделей...".to_owned()
+                                        } else {
+                                            "Модели не найдены".to_owned()
+                                        }
+                                    });
+
+                                egui::ComboBox::from_id_salt("gnome_ai_model_combo")
+                                    .width(265.0)
+                                    .selected_text(selected_label)
+                                    .show_ui(ui, |ui| {
+                                        if self.ai.discovered.is_empty() {
+                                            ui.label("Запусти Ollama или LM Studio и нажми ↻");
+                                        }
+                                        for m in &self.ai.discovered {
+                                            let is_sel = active_key
+                                                .as_ref()
+                                                .is_some_and(|(ep, id)| ep == &m.endpoint && id == &m.model_id);
+                                            if ui.selectable_label(is_sel, m.display_label()).clicked() {
+                                                settings.gnome_ai_model = m.model_id.clone();
+                                                settings.gnome_ai_endpoint = m.endpoint.clone();
+                                                *settings_changed = true;
+                                            }
+                                        }
+                                    });
+
+                                if draw_mini_brass_btn(ui, "↻", Some(24.0), Some(20.0))
+                                    .on_hover_text("Пересканировать локальные нейросети (Ollama, LM Studio, llama-server)")
+                                    .clicked()
+                                {
+                                    refresh_models_clicked = true;
+                                }
+
+                                let (dot_col, status_txt) = if self.ai.thinking {
+                                    (C::CU_BRIGHT, "Думает...")
+                                } else if self.ai.discovering {
+                                    (C::LED_AMBER, "Поиск...")
+                                } else if !self.ai.discovered.is_empty() {
+                                    (C::LED_GREEN, "Готов")
+                                } else {
+                                    (C::LED_HOT, "Оффлайн")
+                                };
+                                ui.colored_label(dot_col, egui::RichText::new(format!("● {status_txt}")).size(11.0));
+                            } else {
+                                ui.label(
+                                    egui::RichText::new("встроенный режим · без нейросети")
+                                        .size(10.5)
+                                        .color(Color32::from_rgb(0xb8, 0x9b, 0x62)),
+                                );
+                            }
+                        });
+
+                        // Body text: clean Question -> Answer view with auto-reset scroll per new reply
                         egui::ScrollArea::vertical()
-                            .id_salt("gnome_bubble_body_scroll")
+                            .id_salt(("gnome_bubble_body_scroll", self.body_rev))
                             .max_height(300.0)
                             .show(ui, |ui| {
+                                if !self.last_question.is_empty() {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(format!("Вы: {}", self.last_question))
+                                                .size(12.5)
+                                                .strong()
+                                                .color(Color32::from_rgb(0xff, 0xd9, 0x70)),
+                                        )
+                                        .wrap(),
+                                    );
+                                    ui.separator();
+                                }
                                 ui.add(
                                     egui::Label::new(
                                         egui::RichText::new(&self.text)
@@ -565,34 +821,68 @@ impl GnomeAssistant {
                             });
 
                         // Ask Gnome row (`Спроси гнома` + `→`)
+                        // Read Enter BEFORE TextEdit::singleline because egui 0.31 consumes Key::Enter internally.
+                        let enter_pressed = ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
+                        let mut edit_refocus = false;
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
                             let edit_resp = dark_text_edit(
                                 ui,
                                 &mut self.question_input,
-                                "Спроси гнома (напр. как откатить?)...",
+                                "Спроси гнома (Enter — отправить)...",
                                 Color32::from_rgb(0xef, 0xe0, 0xbc),
-                                ui.available_width() - 28.0,
+                                (ui.available_width() - 38.0).max(120.0),
                             );
-                            if edit_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            if enter_pressed && (edit_resp.has_focus() || edit_resp.lost_focus()) {
                                 ask_submitted = true;
+                                edit_refocus = true;
                             }
-                            if draw_mini_brass_btn(ui, "→", Some(24.0), Some(22.0))
-                                .on_hover_text("Задать вопрос гномику")
+                            if draw_mini_brass_btn(ui, "→", Some(32.0), Some(22.0))
+                                .on_hover_text("Задать вопрос гномику (Enter)")
                                 .clicked()
                             {
                                 ask_submitted = true;
+                                edit_refocus = true;
+                            }
+                            if edit_refocus {
+                                edit_resp.request_focus();
                             }
                         });
 
-                        // Control row (big full-width `💡 Следующий совет` brass button)
-                        let full_tip_w = ui.available_width();
-                        if draw_mini_brass_btn(ui, "Совет · Следующая подсказка", Some(full_tip_w), Some(24.0))
-                            .on_hover_text("Листать полезные советы и приёмы работы с машиной")
-                            .clicked()
-                        {
-                            next_tip_clicked = true;
-                        }
+                        // Control row
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            let avail = ui.available_width();
+                            if settings.gnome_ai_mode == GnomeAiMode::LocalAi {
+                                let main_w = (avail - 126.0).max(140.0);
+                                if draw_mini_brass_btn(ui, "ИИ-Анализ ПК и советы", Some(main_w), Some(24.0))
+                                    .on_hover_text("Передать реальный Паспорт ПК и текущие настройки выбранной нейросети")
+                                    .clicked()
+                                {
+                                    analyze_pc_clicked = true;
+                                }
+                                if draw_mini_brass_btn(ui, "Сбросить чат", Some(120.0), Some(24.0))
+                                    .on_hover_text("Очистить историю разговора с нейросетью и вернуться к подсказкам")
+                                    .clicked()
+                                {
+                                    reset_chat_clicked = true;
+                                }
+                            } else {
+                                let main_w = (avail - 136.0).max(140.0);
+                                if draw_mini_brass_btn(ui, "Совет · Следующая подсказка", Some(main_w), Some(24.0))
+                                    .on_hover_text("Листать полезные советы и приёмы работы с машиной")
+                                    .clicked()
+                                {
+                                    next_tip_clicked = true;
+                                }
+                                if draw_mini_brass_btn(ui, "Анализ ПК", Some(130.0), Some(24.0))
+                                    .on_hover_text("Мгновенный оффлайн-разбор железа и дисков без нейросети")
+                                    .clicked()
+                                {
+                                    analyze_pc_clicked = true;
+                                }
+                            }
+                        });
                     });
 
                 let box_rect = frame_resp.response.rect;
@@ -653,34 +943,160 @@ impl GnomeAssistant {
 
         let full_rect = resp.response.rect;
         self.bubble_height_est = full_rect.height() + tail_h;
+        self.last_bubble_rect = Some(full_rect);
 
         // Handle bubble actions after UI pass
-        if close_clicked {
+        if let Some(new_mode) = mode_switch_to {
+            settings.gnome_ai_mode = new_mode;
+            *settings_changed = true;
+            if new_mode == GnomeAiMode::LocalAi {
+                self.ai.trigger_discovery(settings.gnome_ai_endpoint.clone());
+                self.ai.pinned_reply = true;
+                self.apply_advice(
+                    GnomeAdvice {
+                        mood: GnomeMood::Guide,
+                        title: "Режим локальной нейросети".to_owned(),
+                        text: "Ищу запущенные нейросети на ПК (Ollama, LM Studio, llama-server).\nВыбери модель в списке выше и задай любой вопрос или нажми «ИИ-Анализ ПК и советы» — я передам ей реальный Паспорт ПК и твои настройки.".to_owned(),
+                        targets: &[],
+                    },
+                    true,
+                );
+            } else {
+                self.ai.clear_chat();
+                self.last_question.clear();
+                self.sync_contextual(ctx_state, true);
+            }
+        } else if refresh_models_clicked {
+            self.ai.trigger_discovery(settings.gnome_ai_endpoint.clone());
+        } else if close_clicked {
             self.bubble_visible = false;
             self.was_hidden_bubble = true;
+            self.last_bubble_rect = None;
+            self.ai.pinned_reply = false;
             self.spotlight.clear();
-        } else if ask_submitted {
+        } else if reset_chat_clicked {
+            self.ai.clear_chat();
+            self.last_question.clear();
+            self.sync_contextual(ctx_state, true);
+        } else if analyze_pc_clicked && !self.ai.thinking {
+            self.tour_index = -1;
+            let snap = Self::snapshot_context(ctx_state);
+            if settings.gnome_ai_mode == GnomeAiMode::LocalAi {
+                if let Some(target) = self
+                    .ai
+                    .active_model(&settings.gnome_ai_model, &settings.gnome_ai_endpoint)
+                    .cloned()
+                {
+                    let prompt = "Изучи мой ПК (процессор, память, видеокарта, диски и свободное место) и текущие настройки программы. Дай 3–5 конкретных, коротких советов по настройке Steampunk File Sorter 2 под мой компьютер.";
+                    let title = format!("{} · Анализ ПК", target.model_id);
+                    self.last_question = "Анализ моего ПК и советы по настройке".to_owned();
+                    self.apply_advice(
+                        GnomeAdvice {
+                            mood: GnomeMood::Working,
+                            title: format!("{} изучает твой ПК...", target.model_id),
+                            text: "Собираю Паспорт ПК, диски и текущие настройки и отправляю запрос локальной нейросети...".to_owned(),
+                            targets: &[],
+                        },
+                        true,
+                    );
+                    self.ai.ask(target, hw.clone(), settings.clone(), snap, prompt.to_owned(), title);
+                } else {
+                    let (t, b) = build_offline_hardware_advice(hw, settings, &snap);
+                    self.last_question.clear();
+                    self.ai.pinned_reply = true;
+                    self.apply_advice(
+                        GnomeAdvice {
+                            mood: GnomeMood::Guide,
+                            title: format!("{t} (нейросеть не найдена)"),
+                            text: format!("{b}\n\nЧтобы включить ИИ-ответы, запусти Ollama или LM Studio и нажми ↻."),
+                            targets: &[],
+                        },
+                        true,
+                    );
+                }
+            } else {
+                let (t, b) = build_offline_hardware_advice(hw, settings, &snap);
+                self.last_question.clear();
+                self.ai.pinned_reply = true;
+                self.apply_advice(
+                    GnomeAdvice {
+                        mood: GnomeMood::Guide,
+                        title: t,
+                        text: b,
+                        targets: &[],
+                    },
+                    true,
+                );
+            }
+        } else if ask_submitted && !self.ai.thinking {
             let q = self.question_input.trim().to_owned();
             if !q.is_empty() {
                 self.question_input.clear();
+                self.last_question = q.clone();
                 self.tour_index = -1;
-                let adv = answer_question(&q, ctx_state);
-                self.apply_advice(adv, true);
+                if settings.gnome_ai_mode == GnomeAiMode::LocalAi {
+                    if let Some(target) = self
+                        .ai
+                        .active_model(&settings.gnome_ai_model, &settings.gnome_ai_endpoint)
+                        .cloned()
+                    {
+                        let snap = Self::snapshot_context(ctx_state);
+                        let title = format!("{} · Ответ", target.model_id);
+                        self.apply_advice(
+                            GnomeAdvice {
+                                mood: GnomeMood::Working,
+                                title: format!("{} думает...", target.model_id),
+                                text: "Готовлю ответ с учётом справочника программы, твоего ПК и текущих настроек...".to_owned(),
+                                targets: &[],
+                            },
+                            true,
+                        );
+                        self.ai.ask(target, hw.clone(), settings.clone(), snap, q, title);
+                    } else {
+                        let adv = answer_question(&q, ctx_state);
+                        self.ai.pinned_reply = true;
+                        self.apply_advice(
+                            GnomeAdvice {
+                                mood: GnomeMood::Guide,
+                                title: format!("{} (оффлайн-ответ)", adv.title),
+                                text: format!(
+                                    "{}\n\n(Локальная нейросеть не найдена — запусти Ollama или LM Studio и нажми ↻.)",
+                                    adv.text
+                                ),
+                                targets: adv.targets,
+                            },
+                            true,
+                        );
+                    }
+                } else {
+                    self.ai.pinned_reply = true;
+                    let adv = answer_question(&q, ctx_state);
+                    self.apply_advice(adv, true);
+                }
             }
         } else if next_tip_clicked {
             self.tour_index = -1;
+            self.ai.pinned_reply = false;
+            self.last_question.clear();
             self.on_gnome_clicked(ctx_state);
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_gnome_avatar(
         &mut self,
         ctx: &egui::Context,
         gnome_rect: Rect,
         ctx_state: &GnomeContext<'_>,
+        settings: &mut AppSettings,
+        settings_changed: &mut bool,
         animations_enabled: bool,
+        dt: f32,
     ) {
         let tex_info = self.ensure_texture(ctx).map(|t| t.id());
+        if self.use_3d_animated && !self.minimized {
+            self.ensure_3d_sheets(ctx);
+        }
         let tex_size = self.tex_size;
 
         let mut clicked = false;
@@ -689,6 +1105,7 @@ impl GnomeAssistant {
         let mut menu_toggle_min = false;
         let mut menu_reset_pos = false;
         let mut menu_hide_gnome = false;
+        let mut menu_rescan_ai = false;
 
         egui::Area::new(egui::Id::new("gnome_avatar_area"))
             .order(Order::Middle)
@@ -697,6 +1114,10 @@ impl GnomeAssistant {
                 let (rect, resp) =
                     ui.allocate_exact_size(gnome_rect.size(), egui::Sense::click_and_drag());
                 let hover = resp.hovered();
+                if animations_enabled {
+                    let target_h = if hover || resp.dragged() { 1.0 } else { 0.0 };
+                    self.hover_anim += (target_h - self.hover_anim) * (dt * 6.5).min(1.0);
+                }
                 let p = ui.painter();
 
                 if self.minimized {
@@ -707,8 +1128,15 @@ impl GnomeAssistant {
 
                 if resp.dragged() {
                     self.drag_offset += resp.drag_delta();
-                } else if resp.clicked() {
-                    clicked = true;
+                    self.is_dragging = true;
+                } else {
+                    if self.is_dragging {
+                        self.is_dragging = false;
+                        self.click_bounce = 0.60;
+                    }
+                    if resp.clicked() {
+                        clicked = true;
+                    }
                 }
 
                 // Exact 5-item right-click context menu (`gnome_assistant.py`)
@@ -718,8 +1146,38 @@ impl GnomeAssistant {
                         menu_tour = true;
                         ui.close_menu();
                     }
+                    let mut ai_enabled = settings.gnome_ai_mode == GnomeAiMode::LocalAi;
+                    if ui
+                        .checkbox(&mut ai_enabled, "Режим ИИ (локальная нейросеть)")
+                        .changed()
+                    {
+                        settings.gnome_ai_mode = if ai_enabled {
+                            GnomeAiMode::LocalAi
+                        } else {
+                            GnomeAiMode::Offline
+                        };
+                        *settings_changed = true;
+                        if ai_enabled {
+                            menu_rescan_ai = true;
+                        } else {
+                            self.ai.clear_chat();
+                        }
+                        ui.close_menu();
+                    }
+                    if ui.button("Найти локальные нейросети").clicked() {
+                        settings.gnome_ai_mode = GnomeAiMode::LocalAi;
+                        *settings_changed = true;
+                        menu_rescan_ai = true;
+                        ui.close_menu();
+                    }
                     if ui
                         .checkbox(&mut self.spotlight.enabled, "Подсвечивать кнопки")
+                        .changed()
+                    {
+                        ui.close_menu();
+                    }
+                    if ui
+                        .checkbox(&mut self.use_3d_animated, "3D-анимация Гнома")
                         .changed()
                     {
                         ui.close_menu();
@@ -768,6 +1226,7 @@ impl GnomeAssistant {
         if menu_hide_gnome {
             self.hidden = true;
             self.bubble_visible = false;
+            self.last_bubble_rect = None;
             self.spotlight.clear();
             return;
         }
@@ -775,6 +1234,12 @@ impl GnomeAssistant {
             self.drag_offset = Vec2::ZERO;
         }
 
+        if menu_rescan_ai {
+            self.ai.trigger_discovery(settings.gnome_ai_endpoint.clone());
+            self.bubble_visible = true;
+            self.was_hidden_bubble = false;
+            self.minimized = false;
+        }
         if clicked {
             self.on_gnome_clicked(ctx_state);
         }
@@ -785,6 +1250,7 @@ impl GnomeAssistant {
             if self.bubble_visible {
                 self.bubble_visible = false;
                 self.was_hidden_bubble = true;
+                self.last_bubble_rect = None;
                 self.spotlight.clear();
             } else {
                 if self.minimized {
@@ -797,6 +1263,7 @@ impl GnomeAssistant {
             self.minimized = !self.minimized;
             if self.minimized {
                 self.bubble_visible = false;
+                self.last_bubble_rect = None;
                 self.spotlight.clear();
             } else {
                 self.sync_contextual(ctx_state, true);
@@ -884,20 +1351,92 @@ impl GnomeAssistant {
             ],
         );
 
-        let bob_y = if animations_enabled {
-            (self.phase * 2.0).sin() * if self.mood == GnomeMood::Working { 2.6 } else { 1.8 }
-        } else {
-            0.0
-        } - (self.click_bounce * PI).sin() * 6.0;
-        let tilt = if animations_enabled {
-            ((self.phase * 1.3).sin() * 1.4).to_radians()
+        let working = self.ai.thinking
+            || self.excited_timer > 0.0
+            || matches!(self.mood, GnomeMood::Working | GnomeMood::Success);
+        let bounce_arc = (self.click_bounce * PI).sin();
+        // Keep boots calmly grounded in 3D mode (avoid competing 2D bob/wobble on top of 3D animation)
+        let bob_y = if self.use_3d_animated {
+            -bounce_arc * 6.0 - if self.is_dragging { 4.0 } else { 0.0 }
+        } else if animations_enabled {
+            (self.phase * 1.8).sin() * 1.8 - bounce_arc * 6.0
         } else {
             0.0
         };
-        let scale = if hover { 1.05 } else { 1.0 };
+        let tilt = if animations_enabled {
+            self.cursor_lean + if self.is_dragging { (self.phase * 3.0).sin() * 0.04 } else { 0.0 }
+        } else {
+            0.0
+        };
+        let scale = 1.0 + 0.045 * self.hover_anim;
+        let stretch_y = if animations_enabled { 1.0 + 0.045 * bounce_arc } else { 1.0 };
+        let stretch_x = 1.0 / stretch_y.sqrt();
         let pivot = Pos2::new(rect.left() + w * 0.5, rect.bottom() - 8.0 + bob_y);
 
-        if let Some(id) = tex_id {
+        // Soft grounded 3D contact shadow under boots (shrinks softly on click hop)
+        let lift_factor = (1.0 - ((-bob_y).max(0.0) / 28.0)).clamp(0.65, 1.0);
+        let shadow_y = rect.bottom() - 10.0;
+        let shadow_rx = w * 0.28 * lift_factor;
+        let shadow_ry = 6.0 * lift_factor;
+        let shadow_a = (84.0 * lift_factor) as u8;
+        let mut sh_mesh = Mesh::default();
+        let sh_c = Pos2::new(rect.left() + w * 0.52, shadow_y);
+        sh_mesh.vertices.push(Vertex {
+            pos: sh_c,
+            uv: Pos2::ZERO,
+            color: Color32::from_rgba_unmultiplied(10, 6, 2, shadow_a),
+        });
+        let sh_segs = 18;
+        for s in 0..sh_segs {
+            let a = (s as f32 / sh_segs as f32) * PI * 2.0;
+            sh_mesh.vertices.push(Vertex {
+                pos: Pos2::new(sh_c.x + shadow_rx * a.cos(), sh_c.y + shadow_ry * a.sin()),
+                uv: Pos2::ZERO,
+                color: Color32::from_rgba_unmultiplied(10, 6, 2, 0),
+            });
+        }
+        for s in 0..sh_segs {
+            let next = (s + 1) % sh_segs;
+            sh_mesh.indices.extend_from_slice(&[0, 1 + s as u32, 1 + next as u32]);
+        }
+        p.add(Shape::mesh(sh_mesh));
+
+        let active_sheet_id = if self.use_3d_animated {
+            if working {
+                self.sheet_work_tex.as_ref().or(self.sheet_idle_tex.as_ref())
+            } else {
+                self.sheet_idle_tex.as_ref()
+            }
+            .map(TextureHandle::id)
+        } else {
+            None
+        };
+
+        if let Some(sheet_id) = active_sheet_id {
+            let frame = (self.anim_time as usize) % SHEET_FRAMES;
+            let col = frame % SHEET_COLS;
+            let row = frame / SHEET_COLS;
+            let u0 = col as f32 / SHEET_COLS as f32;
+            let u1 = (col + 1) as f32 / SHEET_COLS as f32;
+            let v0 = row as f32 / SHEET_ROWS as f32;
+            let v1 = (row + 1) as f32 / SHEET_ROWS as f32;
+
+            let side_w = (w - 4.0).min(h - 4.0) * scale * stretch_x;
+            let side_h = (w - 4.0).min(h - 4.0) * scale * stretch_y;
+            let (ct, st) = (tilt.cos(), tilt.sin());
+            let map_pt = |lx: f32, ly: f32| -> Pos2 {
+                Pos2::new(pivot.x + lx * ct - ly * st, pivot.y + lx * st + ly * ct)
+            };
+            let mut mesh = Mesh::with_texture(sheet_id);
+            mesh.vertices = vec![
+                Vertex { pos: map_pt(-side_w * 0.5, -side_h), uv: Pos2::new(u0, v0), color: Color32::WHITE },
+                Vertex { pos: map_pt(side_w * 0.5, -side_h), uv: Pos2::new(u1, v0), color: Color32::WHITE },
+                Vertex { pos: map_pt(side_w * 0.5, 0.0), uv: Pos2::new(u1, v1), color: Color32::WHITE },
+                Vertex { pos: map_pt(-side_w * 0.5, 0.0), uv: Pos2::new(u0, v1), color: Color32::WHITE },
+            ];
+            mesh.indices = vec![0, 1, 2, 0, 2, 3];
+            p.add(Shape::mesh(mesh));
+        } else if let Some(id) = tex_id {
             let pw = tex_size.x.max(1.0);
             let ph = tex_size.y.max(1.0);
             let fit_scale = ((w - 10.0) / pw).min((h - 10.0) / ph);
@@ -920,23 +1459,42 @@ impl GnomeAssistant {
             p.circle_filled(Pos2::new(pivot.x, pivot.y - 45.0), 32.0, C::BR_BASE);
             p.circle_stroke(Pos2::new(pivot.x, pivot.y - 45.0), 32.0, Stroke::new(2.0_f32, C::BR_SHINE));
         }
-
-        // Sparks above Gnome when Working / Success
-        for sp in &self.sparks {
-            let alpha = (sp.life * 200.0).clamp(0.0, 255.0) as u8;
-            let col = if self.mood == GnomeMood::Success {
-                Color32::from_rgba_unmultiplied(255, 230, 125, alpha)
-            } else {
-                Color32::from_rgba_unmultiplied(235, 240, 250, alpha)
-            };
-            let r = if self.mood == GnomeMood::Success {
-                2.6
-            } else {
-                3.5 * (1.2 - sp.life)
-            };
-            p.circle_filled(Pos2::new(rect.left() + sp.x, rect.top() + sp.y), r.max(0.8), col);
-        }
     }
+}
+
+fn draw_mode_pill_btn(ui: &mut egui::Ui, text: &str, active: bool, width: f32) -> egui::Response {
+    let h = 20.0_f32;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, h), egui::Sense::click());
+    let p = ui.painter();
+    let hov = resp.hovered();
+    let fill = if active {
+        Color32::from_rgb(0x6b, 0x3b, 0x10)
+    } else if hov {
+        Color32::from_rgb(0x46, 0x26, 0x0c)
+    } else {
+        Color32::from_rgb(0x23, 0x12, 0x06)
+    };
+    let stroke_col = if active {
+        Color32::from_rgb(0xff, 0xd9, 0x66)
+    } else if hov {
+        Color32::from_rgb(0xc8, 0x9b, 0x3c)
+    } else {
+        Color32::from_rgb(0x6e, 0x4d, 0x16)
+    };
+    p.rect_filled(rect, CornerRadius::same(10), fill);
+    p.rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.1_f32, stroke_col), egui::StrokeKind::Inside);
+    p.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        text,
+        FontId::proportional(10.0),
+        if active {
+            Color32::from_rgb(0xff, 0xf2, 0xbf)
+        } else {
+            Color32::from_rgb(0xcf, 0xb2, 0x76)
+        },
+    );
+    resp
 }
 
 fn draw_mini_brass_btn(

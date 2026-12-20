@@ -102,7 +102,7 @@ impl DialogsState {
                                 .size(14.0)
                                 .color(C::TXT_GOLD),
                         );
-                        ui.label("Версия: 2.2.0");
+                        ui.label("Версия: 2.4.0");
                         ui.label("Автор: Яковлев Антон | Лицензия: MIT");
                     });
                 });
